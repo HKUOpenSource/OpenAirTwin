@@ -111,8 +111,16 @@ export function getManifest() {
   return requestJson("/api/scene/manifest", {timeoutMs: API_TIMEOUTS.metadata});
 }
 
+export function getSceneCoverage() {
+  return requestJson("/api/scene/coverage", {timeoutMs: API_TIMEOUTS.metadata});
+}
+
 export function getOpen3dHkTileCoverage() {
-  return requestJson("/assets/open3dhk_tile_coverage.json", {timeoutMs: API_TIMEOUTS.metadata});
+  // The server serves generated-scene coverage when available and falls back
+  // to the bundled Open3Dhk coverage for the Hong Kong LoD3 scene.
+  return getSceneCoverage().catch(() =>
+    requestJson("/assets/open3dhk_tile_coverage.json", {timeoutMs: API_TIMEOUTS.metadata}),
+  );
 }
 
 export function getRtCapabilities() {

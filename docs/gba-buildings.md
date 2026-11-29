@@ -1,0 +1,300 @@
+# GlobalBuildingAtlas Building Data
+
+[GlobalBuildingAtlas (GBA)](https://github.com/zhu-xlab/GlobalBuildingAtlas) is
+an open global dataset of building polygons, heights, and LoD1 3D building
+models. OpenAirTwin can use it as a **complementary global building source** for
+regions outside the bundled Hong Kong LoD3 coverage.
+
+> **Licensing:** GBA data are third-party data licensed separately from
+> OpenAirTwin's Apache-2.0 source code. GBA.LoD1 and GBA.Polygon are
+> **CC BY-NC 4.0 (non-commercial)**; GBA.ODbLPolygon is **ODbL 1.0** and is
+> included by default. Read
+> [Scene Data and Third-Party Terms](data-licenses.md) before using, publishing,
+> or redistributing generated scenes. No GBA data are committed to this
+> repository.
+
+## Relationship to the Hong Kong LoD3 Scene
+
+The existing Hong Kong Open3Dhk LoD3 scene remains the default `scene/`
+pipeline. GBA is additive:
+
+- The default server still loads the bundled `scene/` directory.
+- The GBA tools write to a **separate scene root**, `generated/gba-scene` by
+  default, which is git-ignored.
+- The GeoJSON importer refuses to replace a scene root that it did not create,
+  so `--replace` cannot delete the Hong Kong LoD3 scene accidentally.
+- Start a GBA scene with `OAT_SCENE_ROOT` when you want to work outside the
+  Hong Kong coverage area.
+
+GBA is LoD1 data: footprints extruded to an estimated height. It does not
+replace LoD3 facade, roof, or terrain detail.
+
+## Official Data Source
+
+OpenAirTwin downloads GBA data directly from the official distribution. It does
+not use the separate Global Building Atlas Tile Explorer at runtime, does not
+embed it, and does not depend on its manifest or GitHub Pages deployment.
+
+| Data | Official location | Format | License |
+| --- | --- | --- | --- |
+| Tile index | [`representative/lod1.geojson`](https://huggingface.co/datasets/zhu-xlab/GBA.LoD1/blob/main/representative/lod1.geojson) | GeoJSON | CC BY-NC 4.0 |
+| GBA.LoD1 heights (Part II) | [`LoD1/<continent>/<tile>.json`](https://huggingface.co/datasets/zhu-xlab/GBA.LoD1) | JSON object keyed by `source + id + region` | CC BY-NC 4.0 |
+| GBA.Polygon footprints (Part II) | [`Polygon/<continent>/<tile>.geojson`](https://huggingface.co/datasets/zhu-xlab/GBA.LoD1) | GeoJSON, EPSG:3857 | CC BY-NC 4.0 |
+| GBA.ODbLPolygon footprints (Part I) | [`zhu-xlab/GBA.ODbLPolygon`](https://huggingface.co/datasets/zhu-xlab/GBA.ODbLPolygon) | GeoJSON, EPSG:3857 | ODbL 1.0 |
+| GBA.Height (optional) | [mediaTUM](https://mediatum.ub.tum.de/1782307) / [DOI](https://doi.org/10.14459/2025mp1782307) | GeoTIFF / ZIP | CC BY-NC 4.0 |
+
+The official GBA README also documents the tile index and the Part I/Part II
+split. The official web viewer is for interactive visualisation only; its WFS
+service must not be used for feature streaming, automated querying, or bulk
+extraction. OpenAirTwin therefore uses the released dataset files, not the web
+viewer.
+
+## Geographic Selection and Tile Identification
+
+GBA distributes data in **5° × 5° tiles**. The official identifier order is
+west longitude, north latitude, east longitude, south latitude:
+
+```text
+e110_n50_e115_n45
+ │    │    │    └── south = 45°N
+ │    │    └─────── east  = 115°E
+ │    └──────────── north = 50°N
+ └───────────────── west  = 110°E
+```
+
+Longitudes use `e`/`w` and three digits; latitudes use `n`/`s` and two digits.
+Tiles are half-open: a point exactly on a 5° boundary belongs to the tile to
+the east/north, matching the official naming convention. The tile index
+published in `representative/lod1.geojson` maps each published tile to its
+continent directory (`africa`, `asiaeast`, `asiawest`, `europe`,
+`northamerica`, `oceania`, `southamerica`). This is why OpenAirTwin reads the
+official index instead of hard-coding continent boundaries.
+
+A selection that crosses a 5° boundary uses up to four tiles. The CLI rejects
+selections spanning more than nine tiles; narrow the area instead of downloading
+an entire continent.
+
+The independent [Global Building Atlas Tile Explorer](https://dannyravi.github.io/Global-Building-Atlas-Tile-Explorer/)
+is an optional human-facing reference for finding locations and reading tile
+identifiers. OpenAirTwin never contacts it at runtime.
+
+## Acquisition Workflow
+
+Prerequisites are the same as the Python backend (`numpy`, standard library
+`urllib`). No extra dependency is needed.
+
+```bash
+# Example: central Tehran, 4 km selection
+python3 -m backend.tools.import_gba_buildings \
+  --lat 35.6892 \
+  --lon 51.389 \
+  --radius-m 4000 \
+  --scene-root generated/gba-scene \
+  --scene-id gba_tehran \
+  --label "Tehran (GBA)" \
+  --place-label "Tehran" \
+  --country-codes ir \
+  --replace
+```
+
+Use an explicit bounding box instead of a radius when reproducing a study area:
+
+```bash
+python3 -m backend.tools.import_gba_buildings \
+  --bbox 51.35,35.65,51.45,35.73 \
+  --scene-root generated/gba-scene \
+  --scene-id gba_tehran_bbox \
+  --label "Tehran (GBA)" \
+  --replace
+```
+
+Both official parts are merged by default: Part II (`GBA.Polygon`, CC BY-NC 4.0)
+and Part I (`GBA.ODbLPolygon`, ODbL 1.0). This is required for complete coverage:
+in Tehran, for example, the selected buildings are almost entirely in Part I, so
+a Part II-only run finds no buildings. Use `--no-odbl` for a lighter Part II-only
+scene:
+
+```bash
+python3 -m backend.tools.import_gba_buildings \
+  --lat 35.6892 --lon 51.389 --radius-m 2000 \
+  --scene-root generated/gba-scene \
+  --label "Tehran (GBA)" \
+  --no-odbl \
+  --replace
+```
+
+The command performs these steps:
+
+1. Downloads and caches the official tile index (about 200 KB).
+2. Resolves each intersecting 5° tile to its official continent directory.
+3. Downloads the tile's LoD1 height JSON, Part II polygon GeoJSON, and — by
+   default — the Part I ODbL polygon GeoJSON. Use `--no-odbl` to skip Part I.
+   Existing files are reused; `--refresh` re-downloads them.
+4. Streams the polygon files and keeps footprints whose bounding box intersects
+   the selection. The official join key is `source + id + region`.
+5. Streams the LoD1 height JSON and keeps only the selected keys. Missing or
+   negative height sentinels become the importer's documented 3 m default.
+6. Writes a clipped EPSG:3857 GeoJSON in the cache and converts it into the
+   standard OpenAirTwin per-tile scene (`tiles/`, `meshes/`, `coverage.json`,
+   and `scene_metadata.json`).
+7. Records the GBA tile identifiers, dataset URLs, licenses, ODbL inclusion, and
+   citation in `scene_metadata.json`.
+
+### Download Size and Caching
+
+GBA tiles are large. For example, the Tehran `e050_n40_e055_n35` tile is
+approximately:
+
+- Part II `Polygon` GeoJSON: ~87 MB
+- Part II `LoD1` height JSON: ~313 MB
+- Part I `GBA.ODbLPolygon` GeoJSON: ~1.7 GB
+
+A default (both parts) Tehran run therefore downloads about 2.1 GB and writes a
+merged GeoJSON plus scene meshes. Use `--no-odbl` for the lighter ~400 MB Part II
+path where it has coverage.
+
+The first run for a tile can therefore take several minutes and consume
+substantial disk space. Files are cached under `generated/gba-cache/` by
+default and are git-ignored. Use `--cache-dir` to place the cache on a larger
+volume. The cache is a local download, not a repository asset.
+
+For air-gapped or reproducible environments, download
+`representative/lod1.geojson` and the needed tile files separately from the
+official release, then pass `--tile-index /path/to/lod1.geojson`. The tool still
+looks for the tile files in `--cache-dir`; prime that directory with
+`tiles/<tile_id>/lod1.json`, `tiles/<tile_id>/polygon.geojson`, and
+`tiles/<tile_id>/odbl.geojson` (omit the last file with `--no-odbl`).
+
+## Scene Use at Runtime
+
+After generation, OpenAirTwin loads the scene at runtime using its existing
+per-tile manifest and render-bundle pipeline. Only selected tiles are loaded
+into the Three.js viewer and sent to Sionna RT; `.glb` bundles are built lazily.
+
+GBA acquisition is intentionally an explicit **preparation step**, not an in-app
+download. OpenAirTwin runs one scene root per server process (`OAT_SCENE_ROOT`);
+preparing the scene before launch keeps the Hong Kong LoD3 scene untouched and
+avoids introducing a live scene-switch contract. The runtime never downloads GBA
+tiles on its own: it loads the prepared scene's manifest, coverage, and selected
+tile bundles when the user enters the 3D scene. An in-app acquisition and live
+scene-switching workflow would be a separate architecture decision and is not
+part of this integration.
+
+Start the server against the generated scene:
+
+```bash
+if [ -f .oat-env ]; then set -a; . ./.oat-env; set +a; fi
+OAT_SCENE_ROOT="$PWD/generated/gba-scene" python3 -m backend.server
+```
+
+or, with the production entry point:
+
+```bash
+if [ -f .oat-env ]; then set -a; . ./.oat-env; set +a; fi
+OAT_SCENE_ROOT="$PWD/generated/gba-scene" python3 tools/run_production_server.py
+```
+
+`install.py` creates `.venv/` and `.oat-env`; if you set up the Python
+environment manually, substitute its interpreter for `python3`.
+
+The entry map uses the generated scene's `coverage.json` and
+`scene_metadata.json`:
+
+- the map is fitted to the selection;
+- the tile containing the scene origin is selected automatically;
+- the place search follows the generated scene bounds and optional
+  `--country-codes`;
+- the 3D viewer adds a decorative OpenFreeMap basemap under the selected tiles.
+
+The basemap underlay lives in its own Three.js group. It is never ray-cast,
+never included in scene bounds or performance estimates, and never sent to
+Sionna RT.
+
+The bundled Hong Kong `scene/` directory is untouched by these commands.
+### GPU compatibility
+
+Generated GBA scenes use the same Sionna RT runtime as the Hong Kong scene. If
+the server log shows an OptiX PTX compile error such as
+`Instruction 'match' requires .target sm_70 or higher`, the installed GPU is
+older than OptiX's compute-capability requirement. Force the CPU/LLVM backend
+for that session:
+
+```bash
+CUDA_VISIBLE_DEVICES="" \
+  OAT_SCENE_ROOT="$PWD/generated/gba-scene" \
+  python3 -m backend.server
+```
+
+`install.py --cpu` records the same setting in `.oat-env`. CPU ray tracing is
+slower than GPU execution but supports the full Link, Mobility, Radio Map,
+DeepMIMO, and Radar workflows.
+
+
+## GeoJSON Conversion Notes
+
+The shared importer can also convert another pre-projected building GeoJSON:
+
+```bash
+python3 -m backend.tools.import_geojson_buildings \
+  --input /path/to/buildings.geojson \
+  --scene-root generated/other-scene \
+  --center-lon 51.389 --center-lat 35.6892 \
+  --scene-id other_scene --label "Other Scene" --replace
+```
+
+Requirements:
+
+- A `FeatureCollection` with `Polygon` or `MultiPolygon` geometry.
+- Coordinates in **EPSG:3857** (Web Mercator).
+- An optional numeric `height` property in metres. Missing, zero, negative, or
+  invalid heights default to 3 m, capped at 500 m.
+
+The importer assumes flat terrain, extrudes the **outer ring only** (interior
+holes are ignored), and tiles the result in true metres at the configured scene
+origin. This is appropriate for GBA LoD1 footprints but not for detailed LoD2/LoD3
+models.
+
+## Limitations
+
+- GBA is LoD1: flat-roofed extrusions generated from machine-learning estimates.
+  Heights can be wrong, and some buildings are missing.
+- Only published 5° tiles can be used. The official index currently lists 922
+  populated tiles out of the global grid; empty ocean or unpublished regions
+  return a clear error.
+- A 5° tile covers a large area. Downloading it to extract a city selection is
+  I/O-heavy; cache it and reuse it.
+- ODbL Part I and CC BY-NC Part II data have different terms. Mixing them can
+  create additional obligations. Use `--include-odbl` only after reviewing the
+  licenses.
+- Generated scenes are derivatives of third-party data. Do not commit them or
+  redistribute them without checking the applicable license.
+- Selections crossing the antimeridian are not supported; split them into two
+  commands. Polar selections outside the Web Mercator range are also rejected.
+- GBA is not a substitute for the Hong Kong LoD3 pipeline or for survey-grade
+  local data.
+
+## Verification Without the Tile Explorer
+
+To confirm that OpenAirTwin does not depend on the external Tile Explorer:
+
+```bash
+# No Tile Explorer host, manifest, iframe, npm dependency, or submodule.
+grep -R "tile-explorer\|github.io\|iframe" backend/scene/gba_source.py \
+  backend/tools/import_gba_buildings.py backend/static/js/viewer/basemap.js
+
+git submodule status
+```
+
+The official tile index and dataset URLs are the only data-discovery inputs.
+
+## Attribution
+
+When publishing work or screenshots that use GBA data, cite:
+
+> Zhu, X. X., Chen, S., Zhang, F., Shi, Y., and Wang, Y. (2025).
+> GlobalBuildingAtlas: an open global and complete dataset of building polygons,
+> heights and LoD1 3D models. *Earth System Science Data*, 17, 6647–6668.
+> <https://doi.org/10.5194/essd-17-6647-2025>
+
+Also retain the dataset DOI (<https://doi.org/10.14459/2025mp1782307>), the
+Hugging Face dataset pages, and the applicable CC BY-NC 4.0 / ODbL notices.

@@ -93,7 +93,7 @@ Backend Features live under `backend/features/`. Each Feature declares its servi
 backend/features/catalog.py
 ```
 
-Core static serving, scene selection/manifest endpoints, and Open3Dhk tile downloads remain server core capabilities rather than analysis Features:
+Core static serving, scene selection/manifest/coverage endpoints, generated GeoJSON/GlobalBuildingAtlas scene generation, and Open3Dhk tile downloads remain server core capabilities rather than analysis Features:
 
 - **Link** (`POST /api/link/solve`): synchronous Sionna RT `PathSolver` execution.
 - **Mobility** & **Radiomap**: shared `InProcessJobManager` queue (`/api/mobility/jobs`, `/api/radiomap/jobs`) tracking queued/running/succeeded/failed states with TTL eviction.

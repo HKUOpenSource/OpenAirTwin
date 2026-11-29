@@ -6,6 +6,8 @@ __pycache__/
 /scripts/
 /scene/
 /generated/
+# Local GlobalBuildingAtlas downloads (never commit bulk datasets)
+/gba/
 /server_*.log
 /server-*.log
 /.oat-env

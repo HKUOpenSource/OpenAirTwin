@@ -5,6 +5,38 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ## [Unreleased]
 
+### Added
+
+- Added `backend.tools.import_gba_buildings`, which resolves official
+  GlobalBuildingAtlas 5° tiles, downloads the published LoD1 height and polygon
+  files directly from the official dataset distribution, caches them locally,
+  merges Part II (`GBA.Polygon`) with ODbL Part I (`GBA.ODbLPolygon`) by
+  default, clips them to a geographic selection, and builds a dedicated
+  OpenAirTwin scene. `--no-odbl` opts into a Part II-only scene, and the bundled
+  Hong Kong LoD3 scene is left untouched.
+- Added `backend.tools.import_geojson_buildings` to extrude a tiled Sionna RT
+  scene from an EPSG:3857 building GeoJSON, including per-tile coverage,
+  scene metadata, and automatic default-tile selection.
+- Added `GET /api/scene/coverage` and scene metadata in
+  `GET /api/scene/manifest` so the entry map can display generated scenes in
+  addition to the bundled Open3Dhk coverage.
+- Added a viewer-only OpenFreeMap basemap underlay for generated scenes. It is
+  rendered in a separate Three.js group, so it is never ray-cast, never sent to
+  Sionna RT, and never affects scene bounds or calculations.
+
+### Changed
+
+- The entry map now follows generated-scene coverage bounds, default tile
+  selection, place-search viewport, and scene label while preserving the
+  existing Hong Kong LoD3 defaults when no generated scene metadata is present.
+
+### Documentation
+
+- Documented official GlobalBuildingAtlas acquisition, licensing, attribution,
+  redistribution restrictions, tile identification, and runtime scene loading in
+  [`docs/gba-buildings.md`](docs/gba-buildings.md) and
+  [`docs/data-licenses.md`](docs/data-licenses.md).
+
 ## [1.2.0] - 2026-11-22
 
 ### Added

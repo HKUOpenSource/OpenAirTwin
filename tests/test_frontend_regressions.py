@@ -756,6 +756,28 @@ class FrontendRegressionTests(unittest.TestCase):
         self.assertIn("renderDeepMimoRoi(bounds, visualZ = 0)", viewer_source)
         self.assertIn("clearDeepMimoRoi()", viewer_source)
 
+    def test_3d_basemap_and_generated_scene_coverage_are_wired(self) -> None:
+        viewer_source = read_static_js("viewer.js")
+        basemap_source = read_static_js("viewer/basemap.js")
+        controller_source = read_static_js("controllers/scene_loader_controller.js")
+        entry_map_source = read_static_js("entry_map.js")
+        api_source = read_static_js("api.js")
+        app_source = read_frontend_js_modules()
+
+        self.assertIn(
+            "new ViewerBasemap({scene: this.scene, renderer: this.renderer})",
+            viewer_source,
+        )
+        self.assertIn("this.scene.add(this.group);", basemap_source)
+        self.assertIn('this.group.name = "viewer-basemap";', basemap_source)
+        self.assertIn("mesh.userData.viewerBasemap = true;", basemap_source)
+        self.assertNotIn("modelGroup.add", basemap_source)
+        self.assertIn("setBasemapSelection?.(", controller_source)
+        self.assertIn("setBasemapAttributionVisible?.(true)", entry_map_source)
+        self.assertIn('requestJson("/api/scene/coverage"', api_source)
+        self.assertIn("default_tile_ids", app_source)
+        self.assertIn("manifest.scene?.default_tile_ids", app_source)
+
 
 if __name__ == "__main__":
     unittest.main()

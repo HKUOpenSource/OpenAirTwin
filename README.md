@@ -34,6 +34,7 @@
 ## Features
 
 - **3D City Digital Twin** — Load real-world 3D urban tiles on demand, including buildings, terrain, infrastructure, and vegetation, for site-specific ray tracing.
+- **Global Building Data** — Build on-demand global building scenes from the official GlobalBuildingAtlas dataset for regions outside the bundled Hong Kong LoD3 coverage, without replacing the local high-detail pipeline.
 - **Link Analysis** — Compute 3D multipath propagation between configurable Tx/Rx antenna arrays, and inspect ray geometry, received power, CIR, and power delay profiles.
 - **Mobility Simulation** — Evaluate time-varying multipath channels along 3D trajectories with synchronized per-step metrics and interactive path playback.
 - **Radio Map** — Generate terrain-following coverage and path-gain heatmaps across dense urban scenes for blockage and deployment analysis.
@@ -115,6 +116,49 @@ OAT_HOST=127.0.0.1 OAT_PORT=8090 OAT_SCENE_ROOT=/path/to/scene ./.venv/bin/pytho
 ```
 
 See [`backend/config.py`](backend/config.py) for all `OAT_*` options and validation bounds, and [`docs/data-licenses.md`](docs/data-licenses.md) for third-party spatial data and 3D UAV model licensing terms.
+
+## GlobalBuildingAtlas Data
+
+GlobalBuildingAtlas (GBA) is a complementary global building source for regions
+outside the bundled Hong Kong LoD3 scene. It is loaded into a separate, dedicated
+scene root; the default `scene/` pipeline is never replaced.
+
+```bash
+python3 -m backend.tools.import_gba_buildings \
+  --lat 35.6892 --lon 51.389 --radius-m 4000 \
+  --scene-root generated/gba-scene \
+  --scene-id gba_tehran --label "Tehran (GBA)" \
+  --replace
+
+if [ -f .oat-env ]; then set -a; . ./.oat-env; set +a; fi
+OAT_SCENE_ROOT="$PWD/generated/gba-scene" python3 -m backend.server
+```
+
+The tool resolves official GBA 5° tiles with the dataset's published tile index,
+downloads the required files directly from the official Hugging Face release,
+caches them under a git-ignored directory, and converts the selected footprints
+into the standard OpenAirTwin per-tile scene. Both official parts are merged by
+default: Part II (`GBA.Polygon`, CC BY-NC 4.0) and Part I
+(`GBA.ODbLPolygon`, ODbL 1.0). Part II alone can be empty in OSM-covered cities
+such as Tehran; pass `--no-odbl` for a lighter Part II-only scene. The first run
+for a large city can download hundreds of MB to ~2 GB. See
+[GlobalBuildingAtlas Building Data](docs/gba-buildings.md) for tile identifiers,
+download sizes, conversion details, the preparation/runtime-loading boundary,
+and limitations.
+
+The independent [Global Building Atlas Tile Explorer](https://dannyravi.github.io/Global-Building-Atlas-Tile-Explorer/)
+is an optional human-facing reference for locating areas and reading GBA tile
+identifiers. OpenAirTwin does not contact it at runtime.
+
+`install.py` creates `.venv/` and `.oat-env`; if you set up Python manually,
+substitute its interpreter for `python3` in the commands above. On GPUs below
+OptiX's sm_70 requirement, start with `CUDA_VISIBLE_DEVICES=""` (or run
+`install.py --cpu`) to use the CPU/LLVM backend.
+
+GBA data are **not** Apache-2.0. GBA.LoD1 and GBA.Polygon are CC BY-NC 4.0
+(non-commercial); GBA.ODbLPolygon is ODbL 1.0 and is included by default. Review
+[Scene Data and Third-Party Terms](docs/data-licenses.md) before publication or
+redistribution. No GBA datasets or generated scenes are committed here.
 
 ## Development
 

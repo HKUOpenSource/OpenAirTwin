@@ -1359,9 +1359,9 @@ html&gt;body{padding:0}&lt;/style&gt;
         {
           id: &quot;viewer-core&quot;, label: &quot;Viewer Core&quot;, category: &quot;frontend&quot;, x: 70, y: 10,
           scopes: [&quot;frontend&quot;, &quot;link&quot;, &quot;mobility&quot;, &quot;radiomap&quot;, &quot;deepmimo&quot;, &quot;radar&quot;],
-          summary: &quot;Three.js scene runtime with Layer, Primitive, and Asset extension points.&quot;,
-          responsibilities: [&quot;SceneLayerManager isolates Feature layers&quot;, &quot;PrimitiveRenderer draws paths, trajectories, heatmap meshes, and ROIs&quot;, &quot;AssetManager loads GLB/PLY assets and manages reference release&quot;],
-          files: [&quot;backend/static/js/viewer.js&quot;, &quot;backend/static/js/viewer/layer_manager.js&quot;, &quot;backend/static/js/viewer/primitives.js&quot;, &quot;backend/static/js/viewer/asset_manager.js&quot;],
+          summary: &quot;Three.js scene runtime with Layer, Primitive, Asset, and decorative basemap extension points.&quot;,
+          responsibilities: [&quot;SceneLayerManager isolates Feature layers&quot;, &quot;PrimitiveRenderer draws paths, trajectories, heatmap meshes, and ROIs&quot;, &quot;AssetManager loads GLB/PLY assets and manages reference release&quot;, &quot;ViewerBasemap keeps the generated-scene OpenFreeMap underlay outside the model group and RT scene&quot;],
+          files: [&quot;backend/static/js/viewer.js&quot;, &quot;backend/static/js/viewer/layer_manager.js&quot;, &quot;backend/static/js/viewer/primitives.js&quot;, &quot;backend/static/js/viewer/asset_manager.js&quot;, &quot;backend/static/js/viewer/basemap.js&quot;],
         },
         {
           id: &quot;backend-core&quot;, label: &quot;Backend Core&quot;, category: &quot;core&quot;, x: 89, y: 10,
@@ -1527,9 +1527,9 @@ html&gt;body{padding:0}&lt;/style&gt;
         {
           id: &quot;rt-scene&quot;, label: &quot;RT Runtime + Scene Core&quot;, shortLabel: &quot;RT / Scene Core&quot;, category: &quot;execution&quot;, x: 62, y: 95,
           scopes: [&quot;backend&quot;, &quot;link&quot;, &quot;mobility&quot;, &quot;radiomap&quot;, &quot;deepmimo&quot;, &quot;radar&quot;],
-          summary: &quot;Ray-tracing runtime and scene generation shared by all five analysis Features.&quot;,
-          responsibilities: [&quot;Loads the RT scene for the currently selected tiles&quot;, &quot;Maintains scene generation and the runtime lock&quot;, &quot;Keeps static assets, scene endpoints, and tile downloads in Core&quot;],
-          files: [&quot;backend/rt/runtime.py&quot;, &quot;backend/scene/tile_scene_xml.py&quot;, &quot;backend/scene/tile_bundles.py&quot;, &quot;backend/server.py&quot;],
+          summary: &quot;Ray-tracing runtime and scene generation shared by all five analysis Features, including generated GeoJSON/GBA scenes.&quot;,
+          responsibilities: [&quot;Loads the RT scene for the currently selected tiles&quot;, &quot;Maintains scene generation and the runtime lock&quot;, &quot;Keeps static assets, scene endpoints, and tile downloads in Core&quot;, &quot;Builds dedicated GlobalBuildingAtlas/GeoJSON scene roots without replacing the Hong Kong LoD3 scene&quot;],
+          files: [&quot;backend/rt/runtime.py&quot;, &quot;backend/scene/tile_scene_xml.py&quot;, &quot;backend/scene/tile_bundles.py&quot;, &quot;backend/scene/scene_catalog.py&quot;, &quot;backend/scene/geojson_buildings.py&quot;, &quot;backend/scene/gba_source.py&quot;, &quot;backend/server.py&quot;],
         },
         {
           id: &quot;regression&quot;, label: &quot;Regression Baseline&quot;, category: &quot;core&quot;, x: 88, y: 95,

@@ -146,7 +146,7 @@ export function EntryMapScreen({
                   type="search"
                   size="sm"
                   width="100%"
-                  placeholder="Search Hong Kong places..."
+                  placeholder="Search places..."
                   value={entry.searchQuery}
                   hasClear
                   onChange={(value) => {

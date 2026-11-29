@@ -25,6 +25,7 @@ from backend.rt.common import antenna_array_capabilities
 from backend.rt.runtime import RTRuntime, SceneNotReady
 from backend.scene.incremental_tiles import download_stage_and_integrate_tile, normalize_tile_id
 from backend.scene.open3dhk_coverage import is_open3dhk_download_base_url, open3dhk_tile_is_downloadable
+from backend.scene.scene_catalog import load_scene_coverage
 from backend.scene.tile_bundles import (
     compressed_tile_bundle_path,
     ensure_tile_bundle,
@@ -542,6 +543,10 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/scene/manifest":
             self.send_json(self.app_state.manifest.to_api_dict())
+            return
+
+        if path == "/api/scene/coverage":
+            self.send_json(load_scene_coverage(config.SCENE_ROOT))
             return
 
         if path.startswith("/api/scene/tile-downloads/"):
