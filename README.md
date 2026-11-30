@@ -68,12 +68,12 @@ Open **`http://127.0.0.1:8090`** in a desktop browser with WebGL2 support (recom
 <details>
 <summary><strong>Requirements, CPU Setup, Installer Flags, and Troubleshooting</strong></summary>
 
-- **Requirements:** Python `3.11+`, Chrome or Chromium with WebGL2 support (`≥ 1280 × 720`), and either an NVIDIA GPU for CUDA acceleration or LLVM for CPU-only execution.
+- **Requirements:** Python `3.11+`, Node.js `20.19+` or `22.13+` (`npm 10+`) when installing from a `git clone` checkout (prebuilt release archives include the Workbench bundle and require only Python), Chrome or Chromium with WebGL2 support (`≥ 1280 × 720`), and either an NVIDIA GPU for CUDA acceleration or LLVM for CPU-only execution.
 - **CPU-only setup:** Install LLVM first, then pass `--cpu`:
   - **macOS:** `brew install llvm && python3 install.py --cpu --with-sample-scene`
   - **Ubuntu / Debian:** `sudo apt update && sudo apt install -y llvm && python3 install.py --cpu --with-sample-scene`
   - **Windows:** Install LLVM from [LLVM releases](https://releases.llvm.org/download.html), then run `py -3.11 install.py --cpu --with-sample-scene` in a new PowerShell window.
-- **Installer flags (`python3 install.py --help`):** `--with-sample-scene` / `--no-sample-scene`, `--cpu`, `--gpu <index-or-uuid>`, `--yes`, `--doctor`, `--recreate-venv`, and `--dry-run`.
+- **Installer flags (`python3 install.py --help`):** `--with-sample-scene` / `--no-sample-scene`, `--rebuild-workbench` / `--skip-workbench`, `--cpu`, `--gpu <index-or-uuid>`, `--yes`, `--doctor`, `--recreate-venv`, and `--dry-run`.
 - **Troubleshooting:**
   - Run `python3 install.py --doctor` if CUDA or LLVM initialization fails.
   - Select and load at least one scene tile (`11_SW_7A-D`) in **Map** if solver controls appear disabled.
@@ -118,7 +118,7 @@ See [`backend/config.py`](backend/config.py) for all `OAT_*` options and validat
 
 ## Development
 
-Standard usage requires only Python, as a prebuilt Workbench bundle is included. Contributors modifying the frontend UI or backend solvers can run:
+Running `python3 install.py` automatically builds the production Workbench locally from a `git clone` checkout when missing (prebuilt release archives already bundle it and require only Python). Contributors modifying the frontend UI or backend solvers can run:
 
 ```bash
 npm --prefix workbench ci && npm --prefix workbench test

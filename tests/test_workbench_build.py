@@ -177,37 +177,65 @@ def test_release_build_id_must_match_full_git_commit(tmp_path: Path) -> None:
         load_workbench_build(build_root)
 
 
-def test_source_fallback_is_development_only(tmp_path: Path) -> None:
+def test_missing_workbench_build_returns_503_diagnostic_page(tmp_path: Path) -> None:
     static_root = tmp_path / "static"
     static_root.mkdir()
     (static_root / "index.html").write_text("source fallback", encoding="utf-8")
 
-    with (
-        patch.object(config, "STATIC_ROOT", static_root),
-        patch.object(config, "WORKBENCH_DIST_ROOT", None),
-        patch.object(config, "REQUIRE_WORKBENCH_BUILD", False),
-    ):
-        server, thread = run_server()
-        try:
-            host, port = server.server_address
-            with urllib.request.urlopen(f"http://{host}:{port}/") as response:
-                assert response.read() == b"source fallback"
-        finally:
-            server.shutdown()
-            thread.join(timeout=2)
-            server.server_close()
+    for require_build in (False, True):
+        with (
+            patch.object(config, "STATIC_ROOT", static_root),
+            patch.object(config, "WORKBENCH_DIST_ROOT", None),
+            patch.object(config, "REQUIRE_WORKBENCH_BUILD", require_build),
+        ):
+            server, thread = run_server()
+            try:
+                host, port = server.server_address
+                with pytest.raises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(f"http://{host}:{port}/")
+                assert error.value.code == 503
+                assert error.value.headers["Cache-Control"] == "no-store"
+                assert error.value.headers["Content-Type"].startswith("text/html")
+                body = error.value.read().decode("utf-8")
+                assert "OpenAirTwin Workbench Build Unavailable" in body
+                assert "python3 install.py --rebuild-workbench" in body
+                assert "missing workbench entry" in body
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+                server.server_close()
+
+
+def test_workbench_unavailable_html_escapes_reason() -> None:
+    from backend.server import _render_workbench_unavailable_html
+
+    rendered = _render_workbench_unavailable_html("<script>alert(1)</script>").decode("utf-8")
+    assert "<script>alert(1)</script>" not in rendered
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
+
+
+def test_static_and_workbench_assets_serve_explicit_mime_types(tmp_path: Path) -> None:
+    static_root = tmp_path / "static"
+    (static_root / "js").mkdir(parents=True)
+    (static_root / "js" / "sample.mjs").write_text("export const ok = true;\n", encoding="utf-8")
+    (static_root / "js" / "icon.svg").write_text("<svg></svg>\n", encoding="utf-8")
+    build_root = create_build(static_root)
+    (build_root / "assets" / "style-abcdefgh.css").write_text("body{}\n", encoding="utf-8")
 
     with (
         patch.object(config, "STATIC_ROOT", static_root),
         patch.object(config, "WORKBENCH_DIST_ROOT", None),
-        patch.object(config, "REQUIRE_WORKBENCH_BUILD", True),
     ):
         server, thread = run_server()
         try:
             host, port = server.server_address
-            with pytest.raises(urllib.error.HTTPError) as error:
-                urllib.request.urlopen(f"http://{host}:{port}/")
-            assert error.value.code == 503
+            origin = f"http://{host}:{port}"
+            with urllib.request.urlopen(f"{origin}/js/sample.mjs") as response:
+                assert response.headers["Content-Type"] == "text/javascript"
+            with urllib.request.urlopen(f"{origin}/js/icon.svg") as response:
+                assert response.headers["Content-Type"] == "image/svg+xml"
+            with urllib.request.urlopen(f"{origin}/workbench/assets/style-abcdefgh.css") as response:
+                assert response.headers["Content-Type"] == "text/css"
         finally:
             server.shutdown()
             thread.join(timeout=2)

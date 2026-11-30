@@ -392,6 +392,155 @@ def llvm_install_hint(system_name: str | None = None) -> str:
     return "Install LLVM for your operating system and make sure it is visible to Python."
 
 
+def parse_semver(raw: str) -> tuple[int, int, int] | None:
+    match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$", raw.strip())
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
+
+
+def node_version_ok(version: tuple[int, int, int]) -> bool:
+    major = version[0]
+    if major == 20:
+        return version >= (20, 19, 0)
+    if major == 22:
+        return version >= (22, 13, 0)
+    return major >= 24
+
+
+def npm_version_ok(version: tuple[int, int, int]) -> bool:
+    return version >= (10, 0, 0)
+
+
+def node_install_hint(system_name: str | None = None) -> str:
+    key = platform_key(system_name)
+    if key == "macos":
+        return "Install Node.js 22 LTS with: brew install node@22"
+    if key == "linux":
+        return (
+            "Install Node.js 22 LTS (avoid older distro packages such as Ubuntu's Node 18) "
+            "via nvm (https://github.com/nvm-sh/nvm) or NodeSource, then ensure 'node' and 'npm' are on PATH."
+        )
+    if key == "windows":
+        return (
+            "Install Node.js 22 LTS with: winget install OpenJS.NodeJS.LTS "
+            "(or from https://nodejs.org/), then reopen PowerShell."
+        )
+    return "Install Node.js 20.19+ or 22.13+ with npm 10+ and ensure 'node' and 'npm' are on PATH."
+
+
+def _read_tool_version(executable: str) -> str | None:
+    try:
+        completed = subprocess.run(
+            [executable, "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except Exception:
+        return None
+    if completed.returncode != 0:
+        return None
+    return (completed.stdout or completed.stderr or "").strip()
+
+
+def detect_node_toolchain() -> tuple[bool, str, str | None]:
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return False, "Node.js ('node') was not found on PATH", None
+    npm_bin = shutil.which("npm")
+    if not npm_bin:
+        return False, "npm ('npm') was not found on PATH", None
+
+    node_raw = _read_tool_version(node_bin)
+    node_ver = parse_semver(node_raw) if node_raw else None
+    if node_ver is None:
+        return False, f"Unable to determine Node.js version from '{node_bin}'", None
+    if not node_version_ok(node_ver):
+        return (
+            False,
+            f"Node.js {node_raw} does not satisfy required engines (^20.19.0 || ^22.13.0 || >=24)",
+            None,
+        )
+
+    npm_raw = _read_tool_version(npm_bin)
+    npm_ver = parse_semver(npm_raw) if npm_raw else None
+    if npm_ver is None:
+        return False, f"Unable to determine npm version from '{npm_bin}'", None
+    if not npm_version_ok(npm_ver):
+        return False, f"npm {npm_raw} does not satisfy required engine (>=10)", None
+
+    return True, f"node {node_raw}, npm {npm_raw}", npm_bin
+
+
+def workbench_build_status(project_root: Path = PROJECT_ROOT) -> tuple[bool, str]:
+    workbench_root = project_root / "backend" / "static" / "workbench"
+    try:
+        from backend.workbench import WorkbenchBuildError, load_workbench_build
+    except ImportError:
+        project_str = str(PROJECT_ROOT)
+        if project_str not in sys.path:
+            sys.path.insert(0, project_str)
+        try:
+            from backend.workbench import WorkbenchBuildError, load_workbench_build
+        except ImportError:
+            index_path = workbench_root / "index.html"
+            if not index_path.is_file():
+                return False, f"missing workbench entry: {index_path}"
+            return True, str(workbench_root)
+
+    try:
+        build = load_workbench_build(workbench_root)
+    except WorkbenchBuildError as exc:
+        return False, str(exc)
+    return True, f"build_id={build.build_id} ({build.root})"
+
+
+def ensure_workbench_build(
+    *,
+    project_root: Path = PROJECT_ROOT,
+    rebuild: bool = False,
+    skip: bool = False,
+    dry_run: bool = False,
+    system_name: str | None = None,
+) -> tuple[bool, str]:
+    if skip:
+        return True, "Workbench build skipped by request (--skip-workbench)."
+
+    valid, detail = workbench_build_status(project_root)
+    if not rebuild and valid:
+        return True, f"Verified Workbench build is already present ({detail}); skipping local build."
+
+    workbench_dir = project_root / "workbench"
+    if not (workbench_dir / "package.json").is_file():
+        if dry_run:
+            return True, "[dry-run] Workbench source directory not found; skipping local Workbench build."
+        return False, f"Workbench build is missing ({detail}) and {workbench_dir / 'package.json'} was not found."
+
+    if dry_run:
+        npm_cmd = shutil.which("npm") or "npm"
+        run_command([npm_cmd, "--prefix", str(workbench_dir), "ci"], dry_run=True)
+        run_command([npm_cmd, "--prefix", str(workbench_dir), "run", "build"], dry_run=True)
+        return True, "Dry run: would build Workbench locally."
+
+    node_ok, toolchain_detail, npm_executable = detect_node_toolchain()
+    if not node_ok or not npm_executable:
+        return False, f"Cannot build Workbench locally: {toolchain_detail}. {node_install_hint(system_name)}"
+
+    print("Building production Workbench locally...")
+    try:
+        run_command([npm_executable, "--prefix", str(workbench_dir), "ci"])
+        run_command([npm_executable, "--prefix", str(workbench_dir), "run", "build"])
+    except subprocess.CalledProcessError as exc:
+        return False, f"Local Workbench build failed with exit code {exc.returncode}."
+
+    after_ok, after_detail = workbench_build_status(project_root)
+    if not after_ok:
+        return False, f"Workbench build verification failed: {after_detail}"
+    return True, f"Built and verified local Workbench ({after_detail})."
+
+
 def windows_cache_hint() -> str:
     return (
         "Close Python processes, clear stale files in %TEMP%\\drjit and "
@@ -428,6 +577,7 @@ def collect_doctor_results(
     python_executable: Path | None = None,
     create_windows_cache_dirs: bool = False,
     system_name: str | None = None,
+    project_root: Path = PROJECT_ROOT,
 ) -> list[DoctorResult]:
     results: list[DoctorResult] = []
     py = python_executable or python_executable_for_doctor()
@@ -539,6 +689,18 @@ def collect_doctor_results(
                 )
             )
 
+    wb_ok, wb_detail = workbench_build_status(project_root)
+    results.append(
+        DoctorResult(
+            "PASS" if wb_ok else "FAIL",
+            "Workbench production build",
+            wb_detail,
+            ""
+            if wb_ok
+            else "Run 'python3 install.py --rebuild-workbench' or 'npm --prefix workbench ci && npm --prefix workbench run build' (requires Node.js 20.19+ / 22.13+).",
+        )
+    )
+
     return results
 
 
@@ -637,6 +799,17 @@ def run_install(args: argparse.Namespace) -> int:
     if platform_key() == "windows":
         write_powershell_env_file(env_values, POWERSHELL_ENV_FILE, dry_run=args.dry_run)
 
+    wb_ok, wb_message = ensure_workbench_build(
+        project_root=PROJECT_ROOT,
+        rebuild=args.rebuild_workbench,
+        skip=args.skip_workbench,
+        dry_run=args.dry_run,
+    )
+    if not wb_ok:
+        print(wb_message, file=sys.stderr)
+        return 2
+    print(wb_message)
+
     download_sample_scene, sample_scene_message = choose_sample_scene_download(
         with_sample_scene=args.with_sample_scene,
         no_sample_scene=args.no_sample_scene,
@@ -681,6 +854,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     scene_group = parser.add_mutually_exclusive_group()
     scene_group.add_argument("--with-sample-scene", action="store_true", help="Download and install the 11_SW_7A-D sample scene.")
     scene_group.add_argument("--no-sample-scene", action="store_true", help="Skip the sample scene prompt and download.")
+    workbench_group = parser.add_mutually_exclusive_group()
+    workbench_group.add_argument(
+        "--rebuild-workbench",
+        action="store_true",
+        help="Force a local rebuild of the frontend Workbench bundle.",
+    )
+    workbench_group.add_argument(
+        "--skip-workbench",
+        action="store_true",
+        help="Skip local Workbench build during installation.",
+    )
     return parser.parse_args(argv)
 
 

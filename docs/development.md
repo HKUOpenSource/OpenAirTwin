@@ -68,7 +68,7 @@ UI development is contract-first. Review these specifications before changing wo
 - [`ui/dom-compatibility-contract.json`](ui/dom-compatibility-contract.json)
 - [`ui/imperative-ui-exceptions.md`](ui/imperative-ui-exceptions.md) & [`ui/icon-contracts.md`](ui/icon-contracts.md)
 
-Production mounts one React root (`app-shell`) wrapped in `<Theme theme={neutralTheme} mode="light">` via `ReactRootRegistry`, owning all shell panels, controls, DeviceBar, Right Analysis Drawer, LoadingOverlay, and Alert/Modal Dialogs. Run the Workbench toolchain with:
+Production mounts one React root (`app-shell`) wrapped in `<Theme theme={neutralTheme} mode="light">` via `ReactRootRegistry`, owning all shell panels, controls, DeviceBar, Right Analysis Drawer, LoadingOverlay, and Alert/Modal Dialogs. `python3 install.py` builds the production Workbench locally (`npm --prefix workbench ci && npm --prefix workbench run build`) whenever `backend/static/workbench/` is missing or invalid (use `--rebuild-workbench` to force a rebuild, `--skip-workbench` to skip, and `--doctor` to verify); if the production build is unavailable, `backend/server.py` returns an HTTP `503` diagnostic page rather than silently serving raw Vite sources. Run the Workbench toolchain with:
 
 ```bash
 cd workbench
