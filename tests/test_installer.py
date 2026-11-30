@@ -280,6 +280,130 @@ class InstallerHelperTests(unittest.TestCase):
                     )
             self.assertFalse((root / "scene").exists())
 
+    def test_node_and_npm_semver_validation(self) -> None:
+        self.assertEqual(self.installer.parse_semver("v22.13.0"), (22, 13, 0))
+        self.assertEqual(self.installer.parse_semver("11.9.0-next.1"), (11, 9, 0))
+        self.assertIsNone(self.installer.parse_semver("unknown"))
+
+        self.assertFalse(self.installer.node_version_ok((18, 19, 1)))
+        self.assertFalse(self.installer.node_version_ok((20, 18, 9)))
+        self.assertTrue(self.installer.node_version_ok((20, 19, 0)))
+        self.assertFalse(self.installer.node_version_ok((21, 0, 0)))
+        self.assertFalse(self.installer.node_version_ok((22, 12, 9)))
+        self.assertTrue(self.installer.node_version_ok((22, 13, 0)))
+        self.assertFalse(self.installer.node_version_ok((23, 0, 0)))
+        self.assertTrue(self.installer.node_version_ok((24, 0, 0)))
+
+        self.assertFalse(self.installer.npm_version_ok((9, 8, 0)))
+        self.assertTrue(self.installer.npm_version_ok((10, 0, 0)))
+        self.assertTrue(self.installer.npm_version_ok((11, 9, 0)))
+
+    def test_ensure_workbench_build_skips_when_prebuilt_valid_without_node(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                patch.object(self.installer, "workbench_build_status", return_value=(True, "build_id=1.2.0+abc")),
+                patch.object(self.installer, "detect_node_toolchain", side_effect=AssertionError("should not check node")),
+            ):
+                ok, message = self.installer.ensure_workbench_build(project_root=root)
+        self.assertTrue(ok)
+        self.assertIn("already present", message)
+
+    def test_ensure_workbench_build_fails_with_guidance_when_node_missing_or_old(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "workbench").mkdir()
+            (root / "workbench" / "package.json").write_text("{}", encoding="utf-8")
+
+            with (
+                patch.object(self.installer, "workbench_build_status", return_value=(False, "missing workbench entry")),
+                patch.object(
+                    self.installer,
+                    "detect_node_toolchain",
+                    return_value=(False, "Node.js ('node') was not found on PATH", None),
+                ),
+            ):
+                ok, message = self.installer.ensure_workbench_build(project_root=root, system_name="Linux")
+            self.assertFalse(ok)
+            self.assertIn("Node.js 22 LTS", message)
+            self.assertIn("Node 18", message)
+
+    def test_ensure_workbench_build_runs_local_npm_ci_and_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "workbench").mkdir()
+            (root / "workbench" / "package.json").write_text("{}", encoding="utf-8")
+            commands = []
+
+            def fake_run_command(cmd, *, dry_run=False):
+                commands.append((cmd, dry_run))
+
+            with (
+                patch.object(
+                    self.installer,
+                    "workbench_build_status",
+                    side_effect=[(False, "missing"), (True, "build_id=development")],
+                ),
+                patch.object(
+                    self.installer,
+                    "detect_node_toolchain",
+                    return_value=(True, "node v22.13.0, npm 11.9.0", "/usr/bin/npm"),
+                ),
+                patch.object(self.installer, "run_command", side_effect=fake_run_command),
+            ):
+                ok, message = self.installer.ensure_workbench_build(project_root=root)
+            self.assertTrue(ok)
+            self.assertIn("Built and verified local Workbench", message)
+            self.assertEqual(
+                commands,
+                [
+                    (["/usr/bin/npm", "--prefix", str(root / "workbench"), "ci"], False),
+                    (["/usr/bin/npm", "--prefix", str(root / "workbench"), "run", "build"], False),
+                ],
+            )
+
+    def test_ensure_workbench_build_honors_skip_and_rebuild_dry_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "workbench").mkdir()
+            (root / "workbench" / "package.json").write_text("{}", encoding="utf-8")
+
+            ok_skip, msg_skip = self.installer.ensure_workbench_build(project_root=root, skip=True)
+            self.assertTrue(ok_skip)
+            self.assertIn("skipped", msg_skip)
+
+            commands = []
+            with (
+                patch.object(self.installer, "workbench_build_status", return_value=(True, "build_id=development")),
+                patch.object(self.installer, "run_command", side_effect=lambda cmd, dry_run=False: commands.append((cmd, dry_run))),
+            ):
+                ok_dry, _ = self.installer.ensure_workbench_build(project_root=root, rebuild=True, dry_run=True)
+            self.assertTrue(ok_dry)
+            self.assertEqual(len(commands), 2)
+            self.assertTrue(all(dry for _, dry in commands))
+
+    def test_collect_doctor_results_reports_workbench_build_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                patch.object(self.installer, "python_executable_for_doctor", return_value=Path("/missing/python")),
+                patch.object(self.installer, "workbench_build_status", return_value=(False, "missing workbench entry")),
+            ):
+                # Short-circuits before workbench check when runtime python does not exist
+                early = self.installer.collect_doctor_results(project_root=root)
+                self.assertTrue(any(r.name == "runtime python" and r.status == "FAIL" for r in early))
+
+            with (
+                patch.object(self.installer, "run_probe", return_value=(True, "3.11.9")),
+                patch.object(self.installer, "detect_nvidia_gpus", return_value=([], "none")),
+                patch.object(self.installer, "workbench_build_status", return_value=(False, "missing workbench entry")),
+            ):
+                results = self.installer.collect_doctor_results(python_executable=Path(sys.executable), project_root=root)
+                wb_results = [r for r in results if r.name == "Workbench production build"]
+                self.assertEqual(len(wb_results), 1)
+                self.assertEqual(wb_results[0].status, "FAIL")
+                self.assertIn("--rebuild-workbench", wb_results[0].suggestion)
+
 
 if __name__ == "__main__":
     unittest.main()

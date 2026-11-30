@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import timezone
 from email.utils import formatdate, parsedate_to_datetime
+import html
 import json
 import mimetypes
 import os
@@ -42,6 +43,50 @@ from backend.workbench import (
     configured_workbench_root,
     load_workbench_build,
 )
+
+
+for _ext, _mime in (
+    (".js", "text/javascript"),
+    (".mjs", "text/javascript"),
+    (".css", "text/css"),
+    (".svg", "image/svg+xml"),
+    (".json", "application/json"),
+    (".wasm", "application/wasm"),
+    (".png", "image/png"),
+):
+    mimetypes.add_type(_mime, _ext)
+
+
+def _render_workbench_unavailable_html(reason: str) -> bytes:
+    escaped_reason = html.escape(reason or "Unknown Workbench build error")
+    body = f"""<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenAirTwin — Workbench Build Unavailable</title>
+    <style>
+      body {{ font-family: system-ui, -apple-system, sans-serif; margin: 2.5rem auto; max-width: 44rem; padding: 0 1.25rem; color: #1f2328; line-height: 1.55; }}
+      h1 {{ font-size: 1.35rem; margin: 0 0 0.75rem; }}
+      p {{ margin: 0.5rem 0; }}
+      pre, code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; }}
+      code {{ padding: 0.12rem 0.35rem; }}
+      pre {{ padding: 0.85rem 1rem; overflow-x: auto; }}
+      .reason {{ color: #9a2b2b; }}
+    </style>
+  </head>
+  <body>
+    <h1>OpenAirTwin Workbench Build Unavailable</h1>
+    <p class="reason"><strong>Reason:</strong> {escaped_reason}</p>
+    <p>Build the production Workbench locally from the repository root, then reload this page:</p>
+    <pre>python3 install.py --rebuild-workbench
+# or directly:
+npm --prefix workbench ci &amp;&amp; npm --prefix workbench run build</pre>
+    <p>If you are running the Vite development server (<code>npm --prefix workbench run dev</code>), open <code>http://127.0.0.1:5173</code> instead.</p>
+  </body>
+</html>
+"""
+    return body.encode("utf-8")
 
 
 def resolve_under(root: Path, relative_path: str | Path) -> Path | None:
@@ -416,11 +461,12 @@ class RequestHandler(BaseHTTPRequestHandler):
     def serve_workbench_index(self) -> None:
         try:
             build = load_workbench_build()
-        except WorkbenchBuildError:
-            if config.REQUIRE_WORKBENCH_BUILD:
-                self.send_text("Production workbench build unavailable", code=503)
-                return
-            self.serve_static_file("index.html")
+        except WorkbenchBuildError as exc:
+            self.send_bytes(
+                _render_workbench_unavailable_html(str(exc)),
+                code=503,
+                content_type="text/html; charset=utf-8",
+            )
             return
         self.send_file(
             build.index_path,
@@ -649,8 +695,14 @@ def main() -> None:
         print(f"Mesh root: {config.MESH_ROOT}")
         try:
             print(f"Workbench build: {load_workbench_build().root}")
-        except WorkbenchBuildError:
-            print(f"Workbench source fallback: {config.STATIC_ROOT / 'index.html'}")
+        except WorkbenchBuildError as exc:
+            print(
+                f"WARNING: Production Workbench build unavailable ({exc}). "
+                "Run 'python3 install.py --rebuild-workbench' or "
+                "'npm --prefix workbench ci && npm --prefix workbench run build' "
+                "(or use 'npm --prefix workbench run dev' for Vite).",
+                file=sys.stderr,
+            )
         server.serve_forever()
     except KeyboardInterrupt:
         pass
