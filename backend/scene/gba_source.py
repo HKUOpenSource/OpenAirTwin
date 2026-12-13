@@ -376,8 +376,10 @@ def _transfer(url, destination, progress_cb, opener, max_bytes):
         total_text = headers.get("Content-Length") if hasattr(headers, "get") else None
         try:
             total = int(total_text) if total_text is not None else 0
-        except (TypeError, ValueError):
-            total = 0
+        except (TypeError, ValueError) as exc:
+            raise GbaSourceError("Invalid Content-Length") from exc
+        if total_text is not None and total <= 0:
+            raise GbaSourceError("Expected a nonempty dataset")
         current_tag = headers.get("ETag", "")
         if status == 206:
             span = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", headers.get("Content-Range", ""))
@@ -385,7 +387,7 @@ def _transfer(url, destination, progress_cb, opener, max_bytes):
                 validator.unlink(missing_ok=True)
                 raise GbaSourceError("Unverified partial download. Retry from the beginning")
             start, end, size = map(int, span.groups())
-            if start != existing or end + 1 != size or (total and total != size - start):
+            if start != existing or end < start or end + 1 != size or (total and total != size - start):
                 validator.unlink(missing_ok=True)
                 raise GbaSourceError("Unexpected Content-Range")
             total = size - start
@@ -453,7 +455,7 @@ def _open_with(request: urllib.request.Request, opener):
 
 
 def _validate_download(*, destination: Path, suffix: str, url: str) -> None:
-    """Cheap structural check so an HTML error page is never cached as data."""
+    """Validate a complete dataset before replacing any previously cached copy."""
 
     try:
         with open(destination, "rb") as handle:
@@ -473,6 +475,14 @@ def _validate_download(*, destination: Path, suffix: str, url: str) -> None:
             )
     if head[:15].lower().startswith(b"<!doctype html") or head[:5].lower() == b"<html":
         raise GbaSourceError(f"Downloaded file for {url} is an HTML page; the download may have failed")
+    if url == GBA_TILE_INDEX_URL:
+        _parse_tile_index(destination)
+    elif suffix in {".json", ".geojson"}:
+        try:
+            for _ in records(destination, geojson=suffix == ".geojson"):
+                pass
+        except ValueError as exc:
+            raise GbaSourceError(f"Invalid dataset from {url}: {exc}") from exc
 
 
 def _cached_json_is_usable(path: Path) -> bool:
@@ -619,7 +629,6 @@ def merge_gba_tile(
     selection = selection.validated()
     bounds = selection.to_web_mercator_bounds()
     features: list[dict] = []
-    keys: set[str] = set()
     source_counts: dict[str, int] = {}
     seen_keys: set[str] = set()
     tile_list = tuple(tiles)
@@ -654,7 +663,6 @@ def merge_gba_tile(
                         "geometry": geometry,
                     }
                 )
-                keys.add(key)
                 source = str(properties.get("source", "unknown"))
                 source_counts[source] = source_counts.get(source, 0) + 1
                 if max_features is not None and len(features) >= int(max_features):
@@ -680,7 +688,7 @@ def merge_gba_tile(
     for tile in tile_list:
         files = files_by_tile[tile.tile_id]
         _report(progress_cb, 0.0, f"Reading GBA heights for {tile.tile_id}")
-        heights.update(read_selected_heights(files["lod1"], keys, progress_cb=None))
+        heights.update(read_selected_heights(files["lod1"], seen_keys, progress_cb=None))
 
     height_count = 0
     for feature in features:

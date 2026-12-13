@@ -124,14 +124,14 @@ outside the bundled Hong Kong LoD3 scene. It is loaded into a separate, dedicate
 scene root; the default `scene/` pipeline is never replaced.
 
 ```bash
-python3 -m backend.tools.import_gba_buildings \
+./.venv/bin/python -m backend.tools.import_gba_buildings \
   --lat 35.6892 --lon 51.389 --radius-m 4000 \
   --scene-root generated/gba-scene \
   --scene-id gba_tehran --label "Tehran (GBA)" \
   --replace
 
 if [ -f .oat-env ]; then set -a; . ./.oat-env; set +a; fi
-OAT_SCENE_ROOT="$PWD/generated/gba-scene" python3 -m backend.server
+OAT_SCENE_ROOT="$PWD/generated/gba-scene" ./.venv/bin/python -m backend.server
 ```
 
 The tool resolves official GBA 5° tiles with the dataset's published tile index,
@@ -151,7 +151,7 @@ is an optional human-facing reference for locating areas and reading GBA tile
 identifiers. OpenAirTwin does not contact it at runtime.
 
 `install.py` creates `.venv/` and `.oat-env`; if you set up Python manually,
-substitute its interpreter for `python3` in the commands above. On GPUs below
+substitute its interpreter for `./.venv/bin/python` in the commands above. On GPUs below
 OptiX's sm_70 requirement, start with `CUDA_VISIBLE_DEVICES=""` (or run
 `install.py --cpu`) to use the CPU/LLVM backend.
 

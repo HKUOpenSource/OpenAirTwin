@@ -5,20 +5,20 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ## [Unreleased]
 
-
-## [1.3.0] - 2026-11-30
 ### Added
 
 - Added `backend.tools.import_gba_buildings`, which resolves official
   GlobalBuildingAtlas 5° tiles, downloads the published LoD1 height and polygon
   files directly from the official dataset distribution, caches them locally,
   merges Part II (`GBA.Polygon`) with ODbL Part I (`GBA.ODbLPolygon`) by
-  default, clips them to a geographic selection, and builds a dedicated
+  default, selects whole footprints by bounding box, and builds a dedicated
   OpenAirTwin scene. `--no-odbl` opts into a Part II-only scene, and the bundled
   Hong Kong LoD3 scene is left untouched.
 - Added `backend.tools.import_geojson_buildings` to extrude a tiled Sionna RT
   scene from an EPSG:3857 building GeoJSON, including per-tile coverage,
-  scene metadata, and automatic default-tile selection.
+  local WGS84 east/north coordinates, automatic default-tile selection,
+  and staged replacement of importer-owned scenes. Cross-tile selections
+  share intact buildings. DeepMIMO filters generated receivers by footprint.
 - Added `GET /api/scene/coverage` and scene metadata in
   `GET /api/scene/manifest` so the entry map can display generated scenes in
   addition to the bundled Open3Dhk coverage.
@@ -28,6 +28,8 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Changed
 
+- Updated `install.py` to verify `backend/static/workbench/` and build the production Workbench locally (`npm --prefix workbench ci && npm --prefix workbench run build`) when missing from a `git clone` checkout, with explicit Node.js/npm version checks, `--rebuild-workbench` / `--skip-workbench` flags, and `--doctor` validation while keeping prebuilt release archives Python-only and keeping the sample scene strictly optional.
+- Updated `backend/server.py` to return a clear HTTP `503` diagnostic page instead of silently falling back to unbuilt Vite source HTML when `backend/static/workbench/` is missing or fails integrity verification, and explicitly registered `.js`, `.mjs`, `.css`, `.svg`, `.json`, `.wasm`, and `.png` MIME types.
 - The entry map now follows generated-scene coverage bounds, default tile
   selection, place-search viewport, and scene label while preserving the
   existing Hong Kong LoD3 defaults when no generated scene metadata is present.

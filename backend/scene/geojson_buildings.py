@@ -34,6 +34,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from backend.scene.building_index import intersecting_cells, write_footprints
+from backend.scene.gba_json import records
 from backend.scene.geodesy import LocalFrame, web_mercator_to_wgs84, wgs84_to_web_mercator
 from backend.scene.scene_publish import stage_scene
 from backend.scene.tile_scene_xml import (
@@ -516,21 +517,6 @@ def _write_json(path: Path, payload: dict) -> None:
         raise
 
 
-def _read_geojson(path: Path) -> dict:
-    with open(path, "r", encoding="utf-8") as handle:
-        document = json.load(handle)
-    if not isinstance(document, dict) or document.get("type") != "FeatureCollection":
-        raise ValueError("Input must be a GeoJSON FeatureCollection")
-    if document.get("crs"):
-        name = document["crs"].get("properties", {}).get("name", "")
-        if not name.endswith("3857"):
-            raise ValueError("Buildings must use EPSG:3857")
-    features = document.get("features")
-    if not isinstance(features, list) or not features:
-        raise ValueError("GeoJSON FeatureCollection contains no features")
-    return document
-
-
 def import_geojson_buildings(
     options: GeoJsonBuildOptions,
     *,
@@ -556,28 +542,19 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
     tile_size = float(options.tile_size_m)
 
     _report(progress_cb, 0.03, "Reading building GeoJSON")
-    document = _read_geojson(input_path)
-    features = document.get("features") or []
-    total_features = len(features)
-    if options.max_features is not None:
-        total_features = min(total_features, int(options.max_features))
-
     tile_prefix = options.resolved_tile_prefix
     tiles: dict[tuple[int, int], _TileAccumulator] = {}
     groups = {}
     building_count = 0
     skipped_count = 0
 
-    for feature_index, feature in enumerate(features[:total_features], start=1):
-        if feature_index == 1 or feature_index % 5000 == 0:
-            _report(
-                progress_cb,
-                0.03 + 0.62 * (feature_index / max(1, total_features)),
-                f"Extruding building {feature_index:,} of {total_features:,}",
-            )
-        if not isinstance(feature, dict):
-            skipped_count += 1
+    features = records(input_path, geojson=True)
+    for feature_index, (_, feature) in enumerate(features, start=1):
+        # Drain the collection even with a limit to validate its type, CRS and end.
+        if options.max_features is not None and feature_index > options.max_features:
             continue
+        if feature_index == 1 or feature_index % 5000 == 0:
+            _report(progress_cb, 0.03, f"Extruding building {feature_index:,}")
         properties = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
         height = _feature_height(properties)
         for polygon in _polygon_rings(feature.get("geometry")):
@@ -641,7 +618,6 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 tiles[cell].building_count += 1
             building_count += 1
 
-    document = None
     if not tiles:
         raise ValueError("The GeoJSON did not contain any usable building polygons")
 

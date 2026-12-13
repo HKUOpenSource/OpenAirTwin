@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 import sys
@@ -267,30 +268,15 @@ class GbaDownloadTests(unittest.TestCase):
         payload = b'{"osmA": {"height": 1.0, "var": 0.0}}'
         requests = []
 
-        class Response:
-            status = 200
-            headers = {"Content-Length": str(len(payload))}
-
-            def __init__(self) -> None:
-                self.offset = 0
-
-            def read(self, size: int) -> bytes:
-                chunk = payload[self.offset : self.offset + size]
-                self.offset += len(chunk)
-                return chunk
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args) -> None:
-                return None
-
         def opener(request):
             requests.append(request)
-            return Response()
+            data = b'{"type":"FeatureCollection","features":[]}' if request.full_url.endswith(".geojson") else payload
+            response = io.BytesIO(data)
+            response.status = 200
+            response.headers = {"Content-Length": str(len(data))}
+            return response
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            target = Path(tmp_dir) / "lod1.json"
             fetch_gba_tile_files(
                 GbaTile(tile_id="e000_n00_e005_n05", continent="africa"),
                 Path(tmp_dir),

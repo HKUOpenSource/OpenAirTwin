@@ -218,9 +218,9 @@ export class ViewerBasemap {
       transparent: false,
       depthWrite: true,
       depthTest: true,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
+      // Ground does not write depth. A negative slope bias here can pull
+      // the underlay in front of low buildings at oblique angles.
+      polygonOffset: false,
     });
     material.toneMapped = false;
     const mesh = new THREE.Mesh(geometry, material);

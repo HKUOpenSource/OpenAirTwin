@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-MAX_RECORD_BYTES = 16 * 1024 * 1024
+MAX_RECORD_CHARS = 16 * 1024 * 1024
 
 
 class JsonStream:
@@ -44,7 +44,7 @@ class JsonStream:
             try:
                 value, end = self.decoder.raw_decode(self.buffer, self.offset)
             except json.JSONDecodeError as exc:
-                if len(self.buffer) - self.offset > MAX_RECORD_BYTES or not self.more():
+                if len(self.buffer) - self.offset > MAX_RECORD_CHARS or not self.more():
                     raise ValueError(f"Invalid, truncated or oversized record in {self.handle.name}") from exc
                 continue
             if end == len(self.buffer) and isinstance(value, (float, int)) and self.more():
@@ -86,7 +86,10 @@ def records(path: Path, *, geojson: bool, chunk_size: int = 1024 * 1024):
                     yield key, value
                 elif key == "type":
                     kind = value
-                elif key == "crs" and not value["properties"]["name"].endswith("3857"):
-                    raise ValueError(f"Expected EPSG:3857 polygons in {path}")
+                elif key == "crs" and value is not None:
+                    props = value.get("properties") if isinstance(value, dict) else None
+                    name = props.get("name") if isinstance(props, dict) else None
+                    if not isinstance(name, str) or not name.endswith("3857"):
+                        raise ValueError(f"Expected EPSG:3857 polygons in {path}")
         if stream.peek() or (geojson and (kind != "FeatureCollection" or not found)):
             raise ValueError(f"Invalid dataset structure in {path}")

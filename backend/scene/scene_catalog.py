@@ -6,6 +6,7 @@ from pathlib import Path
 from backend.scene.open3dhk_coverage import OPEN3DHK_COVERAGE_PATH
 
 
+IMPORT_MARKER = ".openairtwin-geojson.json"
 SCENE_METADATA_FILENAME = "scene_metadata.json"
 SCENE_COVERAGE_FILENAME = "coverage.json"
 
@@ -17,11 +18,13 @@ def load_scene_metadata(scene_root: Path) -> dict:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        if (path.parent / ".openairtwin-geojson.json").exists():
+        if (path.parent / IMPORT_MARKER).exists():
             raise ValueError("Generated scene metadata is missing")
         return {}
     if not isinstance(payload, dict):
         raise ValueError("Invalid scene metadata")
+    if (path.parent / IMPORT_MARKER).exists() and payload.get("source_format") != "geojson":
+        raise ValueError("Generated scene metadata is incomplete")
     return payload
 
 

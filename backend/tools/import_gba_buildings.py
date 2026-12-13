@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import tempfile
 from pathlib import Path
 import re
+import shlex
+import sys
+import tempfile
 
 from backend import config
 from backend.scene.scene_publish import check_destination
@@ -60,7 +62,7 @@ def parse_args() -> argparse.Namespace:
     location = parser.add_argument_group("location")
     location.add_argument("--lat", type=float, help="Latitude of the scene center (WGS84)")
     location.add_argument("--lon", type=float, help="Longitude of the scene center (WGS84)")
-    location.add_argument("--radius-m", type=float, default=2500.0, help="Selection radius in metres (default: %(default)s)")
+    location.add_argument("--radius-m", type=float, default=2500.0, help="Half-width of the local search square in metres (default: %(default)s)")
     location.add_argument(
         "--bbox",
         type=_parse_bbox,
@@ -146,6 +148,11 @@ def _selection(args: argparse.Namespace) -> GbaSelection:
     return GbaSelection.from_center_radius_m(args.lon, args.lat, args.radius_m)
 
 
+def _sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
 def _run(args: argparse.Namespace) -> None:
     try:
         selection = _selection(args)
@@ -155,10 +162,15 @@ def _run(args: argparse.Namespace) -> None:
             raise ValueError("Scene and download cache must be separate directories")
         if args.scene_id is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", args.scene_id):
             raise ValueError("--scene-id must use 1-96 ASCII letters, digits, underscores or hyphens")
-        if args.max_buildings is not None and int(args.max_buildings) <= 0:
-            raise ValueError("--max-buildings must be positive")
-        if args.tile_size_m < 100.0 or args.tile_size_m > 50000.0:
-            raise ValueError("--tile-size-m must be between 100 and 50000 metres")
+        center_lon, center_lat = selection.center
+        build_options = dict(
+            scene_root=args.scene_root, tile_size_m=args.tile_size_m,
+            center_lon=center_lon, center_lat=center_lat, replace=args.replace,
+            include_ground=not args.no_ground, ground_cell_size_m=args.ground_cell_size_m,
+            max_features=args.max_buildings, tile_prefix="gba", country_codes=args.country_codes,
+        )
+        # Validate grid settings and bounds before acquiring multi-GB tiles.
+        GeoJsonBuildOptions(input_path=cache, **build_options).validated()
     except ValueError as exc:
         raise SystemExit(f"error: {exc}") from exc
 
@@ -187,6 +199,17 @@ def _run(args: argparse.Namespace) -> None:
             progress_cb=progress,
         )
 
+    # A concurrent refresh replaces files atomically. Detect any replacement
+    # between reading footprints and hashing their inputs for provenance.
+    def input_versions():
+        versions = {}
+        for files in files_by_tile.values():
+            for path in files.values():
+                stat = path.stat()
+                versions[path] = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        return versions
+
+    versions = input_versions()
     scene_id = args.scene_id or _slug(f"gba_{tiles[0].tile_id}")
     label = args.label or f"GlobalBuildingAtlas {', '.join(tile.tile_id for tile in tiles)}"
     merged_dir = cache / "merged"
@@ -201,16 +224,21 @@ def _run(args: argparse.Namespace) -> None:
             max_features=args.max_buildings,
             progress_cb=progress,
         )
-        with merge.geojson_path.open("rb") as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = _sha256(merge.geojson_path)
         merged_path = merged_dir / f"{scene_id}-{digest}.geojson"
         merge.geojson_path.replace(merged_path)
     provenance = gba_metadata(tiles=tiles, include_odbl=args.include_odbl)
     provenance.update(
         merged_sha256=digest, max_buildings=args.max_buildings,
+        input_sha256={
+            tile: {kind: _sha256(path) for kind, path in files.items()}
+            for tile, files in files_by_tile.items()
+        },
         selection_wgs84=[selection.west, selection.south, selection.east, selection.north],
         height_count=merge.height_count, source_counts=merge.source_counts,
     )
+    if input_versions() != versions:
+        raise GbaSourceError("Source files changed during import. Retry after the cache refresh completes")
     print(
         f"Merged    : {merge.feature_count:,} buildings "
         f"({merge.height_count:,} with heights) from {', '.join(merge.tiles)}"
@@ -221,23 +249,13 @@ def _run(args: argparse.Namespace) -> None:
             "selection; buildings will use the importer's default height."
         )
 
-    center_lon, center_lat = selection.center
     result = import_geojson_buildings(
         GeoJsonBuildOptions(
+            **build_options,
             input_path=merged_path,
             gba=provenance,
-            scene_root=args.scene_root,
-            tile_size_m=args.tile_size_m,
-            center_lon=center_lon,
-            center_lat=center_lat,
             scene_id=scene_id,
             scene_label=label,
-            replace=args.replace,
-            include_ground=not args.no_ground,
-            ground_cell_size_m=args.ground_cell_size_m,
-            max_features=args.max_buildings,
-            tile_prefix="gba",
-            country_codes=args.country_codes,
             place_label=args.place_label or label,
         ),
         progress_cb=progress,
@@ -255,7 +273,7 @@ def _run(args: argparse.Namespace) -> None:
     print()
     print("The bundled Hong Kong LoD3 scene was not modified.")
     print("Start OpenAirTwin against the generated scene with:")
-    print(f"  OAT_SCENE_ROOT={result.scene_root} python3 tools/run_production_server.py")
+    print(f"  OAT_SCENE_ROOT={shlex.quote(str(result.scene_root))} {shlex.quote(sys.executable)} tools/run_production_server.py")
     print()
     print(f"GlobalBuildingAtlas license: {GBA_LICENSE} (non-commercial); data are not redistributed by OpenAirTwin.")
     if args.include_odbl:

@@ -211,3 +211,119 @@ def test_cross_tile_los_and_outdoor_export_cpu(tmp_path, monkeypatch):
     run(job)
     assert json.loads((job / "result.json").read_text())["receiver_count"] == 9
     assert (job / "dataset.zip").stat().st_size > 0
+
+
+def test_publish_rolls_back_after_rename_failure(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    root = tmp_path / "scene"
+    generate(root, [rectangle(0, 0, 5, 5)])
+    original = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    rename = Path.rename
+
+    def fail_stage(src, dest):
+        if dest == root and ".stage-" in src.parent.name:
+            raise OSError("publication failed")
+        return rename(src, dest)
+
+    monkeypatch.setattr(Path, "rename", fail_stage)
+    with pytest.raises(OSError, match="publication failed"):
+        generate(root, [rectangle(50, 40, 20, 10)], replace=True)
+    assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == original
+    assert not list(tmp_path.glob(".scene.*"))
+
+
+def test_owned_root_rejects_mixed_files_and_missing_metadata(tmp_path):
+    root = tmp_path / "scene"
+    generate(root, [rectangle(0, 0, 5, 5)])
+    from backend.scene.tile_bundles import build_all_tile_bundles
+
+    build_all_tile_bundles(root, load_scene_manifest(root).bundles)
+    generate(root, [rectangle(5, 5, 5, 5)], replace=True)
+    unrelated = root / "cache" / "render_bundles" / "survey.glb"
+    unrelated.parent.mkdir(parents=True, exist_ok=True)
+    unrelated.write_bytes(b"keep")
+    with pytest.raises(ValueError, match="unrelated"):
+        generate(root, [rectangle(0, 0, 5, 5)], replace=True)
+    assert unrelated.read_bytes() == b"keep"
+    (root / "scene_metadata.json").unlink()
+    with pytest.raises(ValueError, match="metadata"):
+        load_scene_manifest(root)
+
+
+def test_rejected_rerun_preserves_part_ii_cache(tmp_path, monkeypatch):
+    import hashlib
+    from pathlib import Path
+    import sys
+    from backend.tools import import_gba_buildings as cli
+
+    root = tmp_path / "scene"
+    cache = tmp_path / "cache"
+    raw = cache / "tiles" / "e000_n05_e005_n00"
+    raw.mkdir(parents=True)
+    for name, key in [("polygon", "A"), ("odbl", "B")]:
+        x = 1 if key == "A" else 20
+        (raw / f"{name}.geojson").write_text(json.dumps({
+            "type": "FeatureCollection", "features": [{
+                "type": "Feature", "properties": {"id": key},
+                "geometry": {"type": "Polygon", "coordinates": [rectangle(x, 1, 8, 8)]},
+            }],
+        }))
+    (raw / "lod1.json").write_text('{"A":{"height":5},"B":{"height":9}}')
+    index = tmp_path / "index.geojson"
+    index.write_text('{"features":[{"properties":{"tile":"africa/e000_n05_e005_n00"}}]}')
+    args = ["gba", "--bbox", "0,0,0.001,0.001", "--scene-root", str(root),
+            "--cache-dir", str(cache), "--scene-id", "part2", "--tile-index", str(index)]
+    monkeypatch.setattr(sys, "argv", args + ["--no-odbl"])
+    cli.main()
+    meta = root / "scene_metadata.json"
+    previous = meta.read_bytes()
+    data = json.loads(previous)
+    merged = Path(data["source_geojson"])
+    assert not data["gba"]["odbl_polygons_included"]
+    assert data["building_count"] == 1
+    monkeypatch.setattr(sys, "argv", args)
+    with pytest.raises(SystemExit, match="not empty"):
+        cli.main()
+    assert previous == meta.read_bytes()
+    monkeypatch.setattr(sys, "argv", args + ["--replace"])
+    cli.main()
+    assert json.loads(meta.read_bytes())["building_count"] == 2
+    assert hashlib.sha256(merged.read_bytes()).hexdigest() == data["gba"]["merged_sha256"]
+
+
+def test_invalid_range_and_cache_recovery(tmp_path):
+    from urllib.error import HTTPError
+
+    url = "https://example.invalid/lod1.json"
+    target = tmp_path / "lod1.json"
+    partial = tmp_path / "lod1.json.part"
+    validator = tmp_path / "lod1.json.part.etag"
+    target.write_bytes(b"{}")
+    partial.write_bytes(b'{"A":')
+    validator.write_text('"v1"')
+    response = io.BytesIO(b"{}")
+    response.status = 206
+    response.headers = {"Content-Range": "bytes 1-2/3", "ETag": '"v1"'}
+    with pytest.raises(gba.GbaSourceError, match="Content-Range"):
+        gba.download_file(url, target, opener=lambda _: response)
+    assert target.read_bytes() == b"{}"
+    validator.write_text('"v1"')
+    requests = []
+
+    def opener(request):
+        requests.append(request.get_header("Range"))
+        if len(requests) == 1:
+            raise HTTPError(url, 416, "stale", {}, None)
+        result = io.BytesIO(b'{"A":{"height":8}}')
+        result.status = 200
+        return result
+
+    gba.download_file(url, target, opener=opener)
+    assert requests == ["bytes=5-", None]
+    assert json.loads(target.read_bytes())["A"]["height"] == 8
+    malformed = io.BytesIO(b'{"B":{"height":2}')
+    malformed.status = 200
+    with pytest.raises(gba.GbaSourceError, match="Invalid dataset"):
+        gba.download_file(url, target, opener=lambda _: malformed)
+    assert json.loads(target.read_bytes())["A"]["height"] == 8

@@ -85,7 +85,7 @@ Prerequisites are the same as the Python backend (`numpy`, standard library
 
 ```bash
 # Example: central Tehran, 4 km selection
-python3 -m backend.tools.import_gba_buildings \
+./.venv/bin/python -m backend.tools.import_gba_buildings \
   --lat 35.6892 \
   --lon 51.389 \
   --radius-m 4000 \
@@ -97,10 +97,16 @@ python3 -m backend.tools.import_gba_buildings \
   --replace
 ```
 
-Use an explicit bounding box instead of a radius when reproducing a study area:
+The supplied longitude and latitude define the exact local origin.
+`--radius-m` sets the half-width of a square in local metres. The importer
+uses its enclosing WGS84 bounding box and keeps whole footprints whose
+bounding boxes intersect it. This can include buildings beyond the square.
+
+Use `--bbox west,south,east,north` to set the selection directly. Its
+longitude and latitude midpoints define the origin.
 
 ```bash
-python3 -m backend.tools.import_gba_buildings \
+./.venv/bin/python -m backend.tools.import_gba_buildings \
   --bbox 51.35,35.65,51.45,35.73 \
   --scene-root generated/gba-scene \
   --scene-id gba_tehran_bbox \
@@ -115,7 +121,7 @@ a Part II-only run finds no buildings. Use `--no-odbl` for a lighter Part II-onl
 scene:
 
 ```bash
-python3 -m backend.tools.import_gba_buildings \
+./.venv/bin/python -m backend.tools.import_gba_buildings \
   --lat 35.6892 --lon 51.389 --radius-m 2000 \
   --scene-root generated/gba-scene \
   --label "Tehran (GBA)" \
@@ -134,11 +140,12 @@ The command performs these steps:
    the selection. The official join key is `source + id + region`.
 5. Streams the LoD1 height JSON and keeps only the selected keys. Missing or
    negative height sentinels become the importer's documented 3 m default.
-6. Writes a clipped EPSG:3857 GeoJSON in the cache and converts it into the
+6. Writes the selected EPSG:3857 GeoJSON in the cache and converts it into the
    standard OpenAirTwin per-tile scene (`tiles/`, `meshes/`, `coverage.json`,
    and `scene_metadata.json`).
-7. Records the GBA tile identifiers, dataset URLs, licenses, ODbL inclusion, and
-   citation in `scene_metadata.json`.
+7. Records the tile IDs, selection, ODbL setting, source counts, height matches,
+   licenses, citation and SHA-256 digests of the input and merged files in
+   `scene_metadata.json`.
 
 ### Download Size and Caching
 
@@ -165,6 +172,23 @@ looks for the tile files in `--cache-dir`; prime that directory with
 `tiles/<tile_id>/lod1.json`, `tiles/<tile_id>/polygon.geojson`, and
 `tiles/<tile_id>/odbl.geojson` (omit the last file with `--no-odbl`).
 
+### Rebuilding and reproducing a scene
+
+Keep the cache and scene in separate directories. Merged files include a
+SHA-256 digest in their names so different inputs can share a scene ID
+without overwriting earlier data. Downloads are validated before promotion.
+Resuming a partial file requires a matching strong ETag and byte range.
+Keep the original inputs to reproduce a run after the upstream data change.
+
+Stop the server before rebuilding. The importer builds and checks the new
+scene beside the destination, then switches directories and restores the
+previous version if that switch fails. Allow space for both generations.
+`--replace` requires an empty directory or an importer-owned tree with its
+`.openairtwin-geojson.json` inventory and no unrelated files. Regenerate older
+scenes into a fresh directory to get ENU coordinates and the footprint index.
+After an interrupted process, check for active writers and any sibling backup
+before removing a stale import or download lock.
+
 ## Scene Use at Runtime
 
 After generation, OpenAirTwin loads the scene at runtime using its existing
@@ -184,33 +208,37 @@ Start the server against the generated scene:
 
 ```bash
 if [ -f .oat-env ]; then set -a; . ./.oat-env; set +a; fi
-OAT_SCENE_ROOT="$PWD/generated/gba-scene" python3 -m backend.server
+OAT_SCENE_ROOT="$PWD/generated/gba-scene" ./.venv/bin/python -m backend.server
 ```
 
 or, with the production entry point:
 
 ```bash
 if [ -f .oat-env ]; then set -a; . ./.oat-env; set +a; fi
-OAT_SCENE_ROOT="$PWD/generated/gba-scene" python3 tools/run_production_server.py
+OAT_SCENE_ROOT="$PWD/generated/gba-scene" ./.venv/bin/python tools/run_production_server.py
 ```
 
 `install.py` creates `.venv/` and `.oat-env`; if you set up the Python
-environment manually, substitute its interpreter for `python3`.
+environment manually, substitute its interpreter for `./.venv/bin/python`.
 
 The entry map uses the generated scene's `coverage.json` and
 `scene_metadata.json`:
 
 - the map is fitted to the selection;
-- the tile containing the scene origin is selected automatically;
+- the origin tile is selected automatically with ground enabled. With
+  `--no-ground`, the nearest nonempty tile is selected instead.
 - the place search follows the generated scene bounds and optional
   `--country-codes`;
 - the 3D viewer adds a decorative OpenFreeMap basemap under the selected tiles.
 
 The basemap underlay lives in its own Three.js group. It is never ray-cast,
 never included in scene bounds or performance estimates, and never sent to
-Sionna RT.
+Sionna RT. The underlay uses the tile corners and local bounds, including for
+sparse selections. Missing or mismatched generated coverage prompts a reload.
+Only Open3Dhk scenes can use the bundled Hong Kong coverage and tile downloads.
 
 The bundled Hong Kong `scene/` directory is untouched by these commands.
+
 ### GPU compatibility
 
 Generated GBA scenes use the same Sionna RT runtime as the Hong Kong scene. If
@@ -222,7 +250,7 @@ for that session:
 ```bash
 CUDA_VISIBLE_DEVICES="" \
   OAT_SCENE_ROOT="$PWD/generated/gba-scene" \
-  python3 -m backend.server
+  ./.venv/bin/python -m backend.server
 ```
 
 `install.py --cpu` records the same setting in `.oat-env`. CPU ray tracing is
@@ -235,7 +263,7 @@ DeepMIMO, and Radar workflows.
 The shared importer can also convert another pre-projected building GeoJSON:
 
 ```bash
-python3 -m backend.tools.import_geojson_buildings \
+./.venv/bin/python -m backend.tools.import_geojson_buildings \
   --input /path/to/buildings.geojson \
   --scene-root generated/other-scene \
   --center-lon 51.389 --center-lat 35.6892 \
@@ -249,10 +277,34 @@ Requirements:
 - An optional numeric `height` property in metres. Missing, zero, negative, or
   invalid heights default to 3 m, capped at 500 m.
 
-The importer assumes flat terrain, extrudes the **outer ring only** (interior
-holes are ignored), and tiles the result in true metres at the configured scene
-origin. This is appropriate for GBA LoD1 footprints but not for detailed LoD2/LoD3
-models.
+The importer converts EPSG:3857 footprints to WGS84 and projects their
+ellipsoidal surface positions into the local east and north axes at the
+scene origin. The scene uses metres with X east, Y north and Z up.
+Ground is flat at Z = 0. Height is independent of horizontal projection.
+Use city-scale extents. Local tangent coordinates are not geodesic distances.
+
+Each valid exterior ring becomes a closed prism. Interior holes are ignored.
+The importer rejects self-intersections and checks triangle orientation and
+area before writing the mesh. Buildings spanning multiple tiles remain intact.
+A shared mesh is loaded once for any selection that intersects it. Each
+building mesh has a companion `.npz` file containing the exact footprints used
+by the DeepMIMO outdoor receiver filter. Preserve these files with the scene.
+
+The ground grid is limited to 4,000,000 cells across all tiles. Increase
+`--ground-cell-size-m` or reduce the area if the estimate exceeds this
+limit. Source files are streamed, but selected footprints and mesh buffers
+still consume memory. Use `--max-buildings` for a smaller trial.
+
+## Local checks
+
+With the test dependencies installed, run the synthetic import and selection
+tests from the repository root. The optional CPU test also needs the full
+runtime and LLVM.
+
+```bash
+./.venv/bin/python -m pytest tests/test_gba_source.py tests/test_geojson_buildings.py tests/test_gba_integration.py
+CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest tests/test_gba_integration.py -k outdoor_export_cpu
+```
 
 ## Limitations
 
@@ -264,8 +316,8 @@ models.
 - A 5° tile covers a large area. Downloading it to extract a city selection is
   I/O-heavy; cache it and reuse it.
 - ODbL Part I and CC BY-NC Part II data have different terms. Mixing them can
-  create additional obligations. Use `--include-odbl` only after reviewing the
-  licenses.
+  create additional obligations. Both parts are included by default. Review
+  their terms before importing or use `--no-odbl` for Part II alone.
 - Generated scenes are derivatives of third-party data. Do not commit them or
   redistribute them without checking the applicable license.
 - Selections crossing the antimeridian are not supported; split them into two
