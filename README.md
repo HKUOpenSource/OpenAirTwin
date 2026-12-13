@@ -121,7 +121,17 @@ See [`backend/config.py`](backend/config.py) for all `OAT_*` options and validat
 
 GlobalBuildingAtlas (GBA) is a complementary global building source for regions
 outside the bundled Hong Kong LoD3 scene. It is loaded into a separate, dedicated
-scene root; the default `scene/` pipeline is never replaced.
+scene root. The bundled `scene/` remains available.
+
+From the entry map, click **Explore world**, search for a place or enter
+WGS84 coordinates, and select a square or rectangle. **Review area** checks
+official tile availability, estimated download size and local cache hits.
+Confirm preparation, then open the result from **My scenes**. Switching
+resets the workspace for the shared server. See the
+[Explorer workflow](docs/gba-buildings.md#global-scene-explorer) for limits
+and caching.
+
+For a scripted import, use the CLI.
 
 ```bash
 ./.venv/bin/python -m backend.tools.import_gba_buildings \
@@ -141,7 +151,7 @@ into the standard OpenAirTwin per-tile scene. Both official parts are merged by
 default: Part II (`GBA.Polygon`, CC BY-NC 4.0) and Part I
 (`GBA.ODbLPolygon`, ODbL 1.0). Part II alone can be empty in OSM-covered cities
 such as Tehran; pass `--no-odbl` for a lighter Part II-only scene. The first run
-for a large city can download hundreds of MB to ~2 GB. See
+for a large city can download hundreds of MB to several GB. See
 [GlobalBuildingAtlas Building Data](docs/gba-buildings.md) for tile identifiers,
 download sizes, conversion details, the preparation/runtime-loading boundary,
 and limitations.

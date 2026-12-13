@@ -23,11 +23,50 @@ pipeline. GBA is additive:
   default, which is git-ignored.
 - The GeoJSON importer refuses to replace a scene root that it did not create,
   so `--replace` cannot delete the Hong Kong LoD3 scene accidentally.
-- Start a GBA scene with `OAT_SCENE_ROOT` when you want to work outside the
-  Hong Kong coverage area.
+- Open **Explore world** to build or switch scenes. Set `OAT_SCENE_ROOT`
+  to choose a different startup scene.
 
 GBA is LoD1 data: footprints extruded to an estimated height. It does not
 replace LoD3 facade, roof, or terrain detail.
+
+## Global Scene Explorer
+
+1. Start the workbench as usual and choose **Explore world** on the entry
+   map. The world map uses OpenFreeMap. Submitting a place name sends it to
+   OpenStreetMap Nominatim. Numeric `latitude, longitude` searches are local.
+   You can enter coordinates directly even when the basemap is unavailable.
+2. Click a centre and set the square half-width in metres, or choose
+   **Rectangle** and click two opposite corners. The initial outline is a
+   preview. **Review area** resolves the precise WGS84 bounds and official
+   5-degree tile IDs. Keep each side within 20 km and split areas crossing
+   the date line. Each import accepts up to 100,000 matching source features.
+3. Review fetches the official index on first use and checks sizes for missing
+   files. Unknown sizes are marked separately. Budget for the full source
+   files, extracted data, meshes and bundles. The server reserves 512 MiB
+   of free space during preparation. Estimates expire after 15 minutes.
+4. Choose **Download and prepare** or **Prepare from cache**. One background
+   job runs per server. Close and reopen the dialog to check progress.
+   Cancellation takes effect at a download or processing checkpoint. A network
+   read may need to finish first. Validated files remain in `gba-cache/`.
+   A later import can reuse files but still scans the source for a new area.
+   Moving the map never initiates a building download or changes the simulation.
+5. In **My scenes**, choose **Open scene** and confirm the switch. The browser
+   reloads with the new scene's entry map. Review the selected tiles and load
+   them to enter 3D. Use the same dialog to return to Hong Kong.
+
+The library lives under `OAT_GENERATED_ROOT` (normally `generated/`). New
+scenes are published under `world-scenes/` only after validation. Identical
+areas and ODbL choices reuse the prepared scene regardless of its label.
+The list also includes the startup scene and marked GBA imports placed
+directly under the generated directory. Restarting the server returns to the
+startup scene and preserves completed scenes. Running jobs end with the server.
+
+One active scene is shared by all clients. Use a trusted local server. Finish
+active simulations and Hong Kong tile downloads before switching. Switching
+clears the current RT selection, device placements and displayed results.
+Reload other tabs before continuing there. Stale requests from the old
+workspace are rejected. To keep two workspaces active, run separate servers
+with distinct ports and generated directories.
 
 ## Official Data Source
 
@@ -195,14 +234,8 @@ After generation, OpenAirTwin loads the scene at runtime using its existing
 per-tile manifest and render-bundle pipeline. Only selected tiles are loaded
 into the Three.js viewer and sent to Sionna RT; `.glb` bundles are built lazily.
 
-GBA acquisition is intentionally an explicit **preparation step**, not an in-app
-download. OpenAirTwin runs one scene root per server process (`OAT_SCENE_ROOT`);
-preparing the scene before launch keeps the Hong Kong LoD3 scene untouched and
-avoids introducing a live scene-switch contract. The runtime never downloads GBA
-tiles on its own: it loads the prepared scene's manifest, coverage, and selected
-tile bundles when the user enters the 3D scene. An in-app acquisition and live
-scene-switching workflow would be a separate architecture decision and is not
-part of this integration.
+The Explorer can prepare a new area while the current scene is open.
+To start directly in a CLI-generated scene, set `OAT_SCENE_ROOT`.
 
 Start the server against the generated scene:
 
@@ -225,8 +258,9 @@ The entry map uses the generated scene's `coverage.json` and
 `scene_metadata.json`:
 
 - the map is fitted to the selection;
-- the origin tile is selected automatically with ground enabled. With
-  `--no-ground`, the nearest nonempty tile is selected instead.
+- Explorer scenes initially select all generated tiles. The CLI selects the
+  origin tile with ground enabled or the nearest nonempty tile with
+  `--no-ground`.
 - the place search follows the generated scene bounds and optional
   `--country-codes`;
 - the 3D viewer adds a decorative OpenFreeMap basemap under the selected tiles.
@@ -302,7 +336,7 @@ tests from the repository root. The optional CPU test also needs the full
 runtime and LLVM.
 
 ```bash
-./.venv/bin/python -m pytest tests/test_gba_source.py tests/test_geojson_buildings.py tests/test_gba_integration.py
+./.venv/bin/python -m pytest tests/test_gba_source.py tests/test_geojson_buildings.py tests/test_gba_integration.py tests/test_scene_explorer.py
 CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest tests/test_gba_integration.py -k outdoor_export_cpu
 ```
 

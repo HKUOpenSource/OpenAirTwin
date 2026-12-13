@@ -7,6 +7,9 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Added
 
+- Added a separate Global Scene Explorer for worldwide place search, area
+  selection, cache-aware GBA download estimates, background preparation and
+  switching between local scenes without restarting the server.
 - Added `backend.tools.import_gba_buildings`, which resolves official
   GlobalBuildingAtlas 5° tiles, downloads the published LoD1 height and polygon
   files directly from the official dataset distribution, caches them locally,
