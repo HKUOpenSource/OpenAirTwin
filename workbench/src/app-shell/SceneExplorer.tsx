@@ -1,21 +1,40 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { IconButton } from "@astryxdesign/core/IconButton";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Divider } from "@astryxdesign/core/Divider";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@astryxdesign/core/SegmentedControl";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import {
+  ArrowRight,
+  Crosshair,
+  FolderOpen,
   Globe2,
+  LocateFixed,
+  MapPin,
+  Scan,
   Search,
   X,
-  MapPin,
-  FolderOpen,
-  Scan,
-  LocateFixed,
 } from "lucide-react";
+import {
+  Corners,
+  Preparation,
+  ReviewSummary,
+  SceneList,
+  SearchResults,
+  SwitchSummary,
+} from "./ExplorerPanels.tsx";
 import { WorldMap } from "./WorldMap.tsx";
 import {
   coordinates,
-  displaySize,
+  sceneName,
   explorer,
   search,
   type Bounds,
@@ -37,53 +56,6 @@ function message(error: unknown) {
   return error instanceof Error
     ? error.message
     : "Could not contact the scene server.";
-}
-
-function SceneList({
-  library,
-  choose,
-}: {
-  library: Library;
-  choose: (scene: Scene) => void;
-}) {
-  return (
-    <div className="oat-world-stack">
-      {library.scenes.map((scene) => (
-        <div
-          className="oat-world-card"
-          key={scene.key}
-          data-current={library.active === scene.key}
-        >
-          <strong>{scene.label}</strong>
-          <p>
-            {scene.provider === "open3dhk"
-              ? "LoD3 · Local tiles and on-demand downloads"
-              : (scene.buildings?.toLocaleString() ?? "–") +
-                " buildings · " +
-                String(scene.tiles) +
-                " tiles"}
-          </p>
-          {scene.center ? (
-            <p>
-              {scene.center[1].toFixed(5)}, {scene.center[0].toFixed(5)}
-            </p>
-          ) : null}
-          {library.active === scene.key ? (
-            <b>Active scene</b>
-          ) : (
-            <Button
-              size="sm"
-              variant="secondary"
-              label="Open scene"
-              onClick={() => {
-                choose(scene);
-              }}
-            />
-          )}
-        </div>
-      ))}
-    </div>
-  );
 }
 
 export default function SceneExplorer({ open, close, report }: Props) {
@@ -126,17 +98,17 @@ export default function SceneExplorer({ open, close, report }: Props) {
       : point && valid
         ? [point[1] - dx, point[0] - delta, point[1] + dx, point[0] + delta]
         : null);
-  const hint = target
-    ? target.label
-    : saved
-      ? "Select a scene to locate it on the map"
-      : rectangle
-        ? first
-          ? "Select the opposite corner"
-          : box
-            ? "Rectangle selected · Click to start again"
-            : "Select the first corner"
-        : "Click to place the centre of your scene";
+  const side =
+    metres >= 500 ? String(metres / 500) + " km" : String(metres * 2) + " m";
+  const hint = rectangle
+    ? first
+      ? "Select the opposite corner"
+      : box
+        ? "Click to redraw"
+        : "Select the first corner"
+    : valid
+      ? side + " square"
+      : "Click to set the centre";
 
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -204,8 +176,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
     locate(place.point);
   }
   function select(p: Point) {
-    if (busy || target) return;
-    setSaved(false);
+    if (busy || target || saved || review) return;
     invalidate();
     setPlaces([]);
     if (!rectangle) {
@@ -256,10 +227,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
       setPlaces([]);
       const results = await search(query);
       const firstResult = results[0];
-      if (!firstResult)
-        throw new Error(
-          "No places found. Try another name or enter coordinates.",
-        );
+      if (!firstResult) throw new Error("No matches. Try coordinates.");
       if (results.length === 1) choosePlace(firstResult);
       else setPlaces(results);
     });
@@ -302,6 +270,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
       if (!next) return;
       setLibrary((current) => (current ? { ...current, job: next } : current));
       setReview(null);
+      setSaved(true);
       setRevision((value) => value + 1);
     });
   }
@@ -317,150 +286,217 @@ export default function SceneExplorer({ open, close, report }: Props) {
   }
   if (!open) return null;
   const disabled = Boolean(busy);
-  const ready = library?.scenes.find(
-    (s) => s.key === (review?.ready ? review.key : job?.key),
-  );
+  const page = target
+    ? "confirm"
+    : saved
+      ? "library"
+      : review
+        ? "review"
+        : "edit";
+  const inHongKong =
+    home &&
+    point &&
+    point[0] > 22.14 &&
+    point[0] < 22.58 &&
+    point[1] > 113.8 &&
+    point[1] < 114.45;
+  const sceneLabel =
+    label.trim() ||
+    (point ? point.map((v) => v.toFixed(5)).join(", ") : "New scene");
+  function showPage(value: string) {
+    if (disabled) return;
+    if (value === "edit" && point && (target || saved)) locate(point);
+    setSaved(value === "library");
+    setTarget(null);
+    setError("");
+    if (value === "library") setRevision((v) => v + 1);
+  }
+  function changeShape(next: string) {
+    invalidate();
+    setRectangle(next === "rectangle");
+    setFirst(null);
+    setBox(null);
+  }
+
+  function actions() {
+    if (target)
+      return (
+        <>
+          <Button
+            label="Back"
+            variant="secondary"
+            isDisabled={disabled}
+            onClick={() => {
+              setTarget(null);
+              setError("");
+              if (!saved && point) locate(point);
+            }}
+          />
+          <Button
+            label="Switch scene"
+            variant="primary"
+            isLoading={disabled}
+            onClick={activate}
+          />
+        </>
+      );
+    if (saved) return null;
+    if (review)
+      return (
+        <>
+          <Button
+            label="Edit area"
+            variant="secondary"
+            isDisabled={disabled}
+            onClick={invalidate}
+          />
+          {review.ready ? (
+            <Button
+              label="My scenes"
+              variant="primary"
+              onClick={() => {
+                showPage("library");
+              }}
+            />
+          ) : (
+            <Button
+              label={
+                review.files === review.cached
+                  ? "Prepare from cache"
+                  : "Download and prepare"
+              }
+              isLoading={disabled}
+              variant="primary"
+              isDisabled={working || !review.enough}
+              onClick={() => {
+                jobAction(false);
+              }}
+            />
+          )}
+        </>
+      );
+    return (
+      <Button
+        label="Review area"
+        endContent={<ArrowRight size={16} />}
+        width="100%"
+        variant="primary"
+        size="lg"
+        isLoading={busy === "Checking sources…"}
+        isDisabled={disabled || !valid || !library}
+        onClick={showReview}
+      />
+    );
+  }
+
   return (
     <dialog
       ref={dialog}
-      className="oat-world oat-dense-surface"
+      className="oat-world"
       aria-label="Global Scene Explorer"
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
     >
-      <header>
-        <Globe2 size={21} />
+      <header className="oat-world-header">
+        <Globe2 size={20} aria-hidden />
         <h1>Global Scene Explorer</h1>
-        <span>{active?.label}</span>
+        {active ? (
+          <div className="oat-world-current">
+            <StatusDot variant="success" label="Active scene" />
+            <Text type="label" color="secondary" maxLines={1}>
+              {sceneName(active)}
+            </Text>
+          </div>
+        ) : null}
         <IconButton
           label="Close explorer"
-          tooltip="Return to map"
-          size="sm"
+          tooltip="Close"
+          size="md"
           icon={<X size={18} />}
           variant="ghost"
           onClick={close}
         />
       </header>
-      <aside>
-        <div className="oat-world-row">
-          <Button
+      <aside aria-label="Scene tools">
+        <TabList
+          role="tablist"
+          aria-label="Explorer pages"
+          value={saved ? "library" : "edit"}
+          size="lg"
+          layout="fill"
+          hasDivider
+          onChange={showPage}
+        >
+          <Tab
+            value="edit"
+            icon={<MapPin size={16} />}
             label="New area"
-            icon={<MapPin size={15} />}
-            size="sm"
-            variant={saved ? "ghost" : "secondary"}
-            onClick={() => {
-              setSaved(false);
-              setTarget(null);
-              setError("");
-            }}
+            panelId="explorer-edit"
           />
-          <Button
+          <Tab
+            value="library"
+            icon={<FolderOpen size={16} />}
             label="My scenes"
-            icon={<FolderOpen size={15} />}
-            size="sm"
-            variant={saved ? "secondary" : "ghost"}
-            onClick={() => {
-              setSaved(true);
-              setTarget(null);
-              setError("");
-              setRevision((v) => v + 1);
-            }}
+            panelId="explorer-library"
           />
-        </div>
-        {error ? (
-          <div role="alert" className="oat-world-alert">
-            {error}
-          </div>
-        ) : null}
-        {busy ? <p role="status">{busy}</p> : null}
-        {target ? (
-          <div className="oat-world-card">
-            <strong>Open {target.label}?</strong>
-            <p>
-              This changes the shared server scene and resets this workspace,
-              including device positions and results. Reload any other open
-              tabs.
-            </p>
-            <div className="oat-world-row">
-              <Button
-                label="Back"
-                size="sm"
-                variant="secondary"
-                isDisabled={disabled}
-                onClick={() => {
-                  setTarget(null);
-                  setError("");
-                }}
-              />
-              <Button
-                label="Switch scene"
-                size="sm"
-                isDisabled={disabled}
-                onClick={activate}
-              />
+        </TabList>
+        <div
+          hidden
+          role="tabpanel"
+          id={saved ? "explorer-edit" : "explorer-library"}
+          aria-label={saved ? "New area" : "My scenes"}
+        />
+        <div
+          className="oat-world-scroll"
+          data-page={page}
+          role="tabpanel"
+          aria-label={saved ? "My scenes" : "New area"}
+          id={saved ? "explorer-library" : "explorer-edit"}
+          key={page}
+        >
+          {error ? (
+            <div role="alert">
+              <Banner status="error" title={error} />
             </div>
-          </div>
-        ) : (
-          <>
-            {job &&
-            (working ||
-              job.status === "failed" ||
-              job.status === "cancelled" ||
-              (job.status === "ready" &&
-                ready &&
-                ready.key !== library.active &&
-                !review)) ? (
-              <div className="oat-world-card" role="status">
-                <strong>{job.label}</strong>
-                {working ? <progress max={1} value={job.progress} /> : null}
-                <p>
-                  {working
-                    ? String(Math.floor(job.progress * 100)) + "% · "
-                    : ""}
-                  {job.message}
-                </p>
-                {working ? (
-                  <>
-                    <p>You can close this window during preparation.</p>
-                    <Button
-                      label="Cancel preparation"
-                      size="sm"
-                      variant="secondary"
-                      isDisabled={disabled || job.status === "cancelling"}
-                      onClick={() => {
-                        jobAction(true);
-                      }}
-                    />
-                  </>
-                ) : job.status === "ready" && ready ? (
-                  <Button
-                    label="Open prepared scene"
-                    size="sm"
-                    onClick={() => {
-                      choose(ready);
-                    }}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-            {saved ? (
-              library ? (
-                <SceneList library={library} choose={choose} />
-              ) : (
-                <p>Reading local scenes…</p>
-              )
+          ) : null}
+          {busy ? (
+            <span className="oat-world-sr" role="status">
+              {busy}
+            </span>
+          ) : null}
+          {!target && job && (saved || working) ? (
+            <Preparation
+              job={job}
+              disabled={disabled}
+              cancel={() => {
+                jobAction(true);
+              }}
+            />
+          ) : null}
+          {target ? (
+            <SwitchSummary scene={target} />
+          ) : saved ? (
+            library ? (
+              <SceneList library={library} choose={choose} />
             ) : (
-              <>
-                <div className="oat-world-row">
+              <Text color="secondary">Loading scenes…</Text>
+            )
+          ) : review ? (
+            <ReviewSummary review={review} odbl={odbl} label={sceneLabel} />
+          ) : (
+            <>
+              <section className="oat-world-group" aria-label="Place">
+                <div className="oat-world-search">
                   <TextInput
                     label="Search worldwide"
                     isLabelHidden
                     placeholder="City, address or lat, lon"
-                    size="sm"
                     width="100%"
+                    size="lg"
                     value={query}
+                    hasClear
                     isDisabled={disabled}
                     onChange={(v) => {
                       setQuery(v);
@@ -470,69 +506,74 @@ export default function SceneExplorer({ open, close, report }: Props) {
                   />
                   <IconButton
                     label="Find worldwide"
-                    tooltip="Search OpenStreetMap"
-                    size="sm"
-                    icon={<Search size={16} />}
+                    isLoading={busy === "Searching…"}
+                    tooltip="Search"
+                    size="lg"
+                    variant="secondary"
+                    icon={<Search size={17} />}
                     isDisabled={disabled || !query.trim()}
                     onClick={find}
                   />
                 </div>
                 {places.length ? (
-                  <div className="oat-world-stack">
-                    {places.map((place) => (
-                      <Button
-                        key={place.point.join(",") + place.label}
-                        label={place.label}
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          choosePlace(place);
-                        }}
-                      />
-                    ))}
-                  </div>
+                  <SearchResults places={places} choose={choosePlace} />
                 ) : null}
-                <div className="oat-world-row">
-                  <Button
+              </section>
+              <section className="oat-world-group" aria-label="Area">
+                <SegmentedControl
+                  label="Selection method"
+                  value={rectangle ? "rectangle" : "radius"}
+                  layout="fill"
+                  size="md"
+                  isDisabled={disabled}
+                  onChange={changeShape}
+                >
+                  <SegmentedControlItem
+                    value="radius"
                     label="Centre & radius"
-                    icon={<LocateFixed size={14} />}
-                    size="sm"
-                    variant={rectangle ? "ghost" : "secondary"}
-                    isDisabled={disabled}
-                    onClick={() => {
-                      invalidate();
-                      setRectangle(false);
-                      setFirst(null);
-                      setBox(null);
-                    }}
+                    icon={<LocateFixed size={15} />}
                   />
-                  <Button
+                  <SegmentedControlItem
+                    value="rectangle"
                     label="Rectangle"
-                    icon={<Scan size={14} />}
-                    size="sm"
-                    variant={rectangle ? "secondary" : "ghost"}
-                    isDisabled={disabled}
-                    onClick={() => {
-                      invalidate();
-                      setRectangle(true);
-                      setFirst(null);
-                      setBox(null);
-                    }}
+                    icon={<Scan size={15} />}
                   />
-                </div>
+                </SegmentedControl>
                 {rectangle ? (
-                  <p>
-                    {box
-                      ? box.map((x) => x.toFixed(5)).join(", ")
-                      : "Click two opposite corners on the map. Up to 20 km per side."}
-                  </p>
+                  <>
+                    {box ? (
+                      <Corners bounds={box} />
+                    ) : (
+                      <Text type="body" color="secondary">
+                        {first
+                          ? "Choose the opposite corner."
+                          : "Pick two corners on the map."}
+                      </Text>
+                    )}
+                    <div className="oat-world-line">
+                      <Text type="supporting" color="secondary">
+                        Up to 20 km per side
+                      </Text>
+                      {first || box ? (
+                        <Button
+                          label="Clear"
+                          size="sm"
+                          variant="ghost"
+                          isDisabled={disabled}
+                          onClick={() => {
+                            changeShape("rectangle");
+                          }}
+                        />
+                      ) : null}
+                    </div>
+                  </>
                 ) : (
                   <>
-                    <div className="oat-world-row">
+                    <div className="oat-world-pair">
                       <TextInput
                         label="Latitude"
+                        placeholder="−85 to 85"
                         width="100%"
-                        size="sm"
                         value={lat}
                         isDisabled={disabled}
                         onChange={(v) => {
@@ -542,8 +583,8 @@ export default function SceneExplorer({ open, close, report }: Props) {
                       />
                       <TextInput
                         label="Longitude"
+                        placeholder="−180 to 180"
                         width="100%"
-                        size="sm"
                         value={lon}
                         isDisabled={disabled}
                         onChange={(v) => {
@@ -552,11 +593,11 @@ export default function SceneExplorer({ open, close, report }: Props) {
                         }}
                       />
                     </div>
-                    <div className="oat-world-row">
+                    <div className="oat-world-pair">
                       <TextInput
                         label="Radius (m)"
+                        labelTooltip="Square half-width, 1–10,000 m"
                         width="100%"
-                        size="sm"
                         value={radius}
                         isDisabled={disabled}
                         onChange={(v) => {
@@ -566,22 +607,42 @@ export default function SceneExplorer({ open, close, report }: Props) {
                       />
                       <Button
                         label="Locate"
-                        size="sm"
+                        width="100%"
                         variant="secondary"
+                        icon={<Crosshair size={15} />}
                         isDisabled={!point || disabled}
                         onClick={() => {
                           if (point) locate(point);
                         }}
                       />
                     </div>
-                    <p>WGS84 · Square half-width, 1–10,000 m</p>
+                    {!Number.isFinite(metres) ||
+                    metres < 1 ||
+                    metres > 10000 ? (
+                      <span role="alert" className="oat-world-validation">
+                        Enter 1–10,000 m.
+                      </span>
+                    ) : null}
                   </>
                 )}
+                {inHongKong && (!rectangle || box) ? (
+                  <Button
+                    label="Use Hong Kong LoD3"
+                    variant="secondary"
+                    isDisabled={disabled}
+                    onClick={() => {
+                      if (home.key === library?.active) close();
+                      else choose(home);
+                    }}
+                  />
+                ) : null}
+              </section>
+              <Divider />
+              <section className="oat-world-group" aria-label="Scene details">
                 <TextInput
                   label="Scene name"
-                  placeholder="Defaults to coordinates"
+                  placeholder="Use coordinates"
                   width="100%"
-                  size="sm"
                   value={label}
                   isDisabled={disabled}
                   onChange={(v) => {
@@ -591,7 +652,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
                 />
                 <CheckboxInput
                   label="Include ODbL footprints"
-                  size="sm"
+                  size="md"
                   value={odbl}
                   isDisabled={disabled}
                   onChange={(v) => {
@@ -599,114 +660,27 @@ export default function SceneExplorer({ open, close, report }: Props) {
                     setOdbl(v);
                   }}
                 />
-                <p>
-                  <a
-                    href="https://huggingface.co/datasets/zhu-xlab/GBA.LoD1"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    GlobalBuildingAtlas
-                  </a>{" "}
-                  · CC BY-NC 4.0
-                  {odbl ? (
-                    <>
-                      {" "}
-                      +{" "}
-                      <a
-                        href="https://huggingface.co/datasets/zhu-xlab/GBA.ODbLPolygon"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        ODbL 1.0
-                      </a>
-                    </>
-                  ) : null}
-                  . Non-commercial use. Full 5° source tiles may require several
-                  GB.
-                </p>
-                {review ? (
-                  review.ready ? (
-                    <div className="oat-world-card">
-                      <strong>Already prepared</strong>
-                      <Button
-                        label="View my scenes"
-                        size="sm"
-                        onClick={() => {
-                          setSaved(true);
-                          setRevision((v) => v + 1);
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <div className="oat-world-card">
-                      <strong>
-                        {review.unknown
-                          ? "Size partly unknown"
-                          : displaySize(review.bytes) + " to download"}
-                      </strong>
-                      <p>{review.tiles.join(" · ")}</p>
-                      <p>
-                        {review.cached} of {review.files} files cached ·{" "}
-                        {displaySize(review.free)} free
-                      </p>
-                      {review.unknown ? (
-                        <p>
-                          {displaySize(review.bytes)} known + {review.unknown}{" "}
-                          unmeasured files. Check available space before
-                          proceeding.
-                        </p>
-                      ) : null}
-                      {!review.enough ? <p>Insufficient disk space.</p> : null}
-                      <Button
-                        label={
-                          review.files === review.cached
-                            ? "Prepare from cache"
-                            : "Download and prepare"
-                        }
-                        size="sm"
-                        isDisabled={disabled || working || !review.enough}
-                        onClick={() => {
-                          jobAction(false);
-                        }}
-                      />
-                    </div>
-                  )
-                ) : (
-                  <Button
-                    label="Review area"
-                    size="sm"
-                    isDisabled={disabled || !valid || !library}
-                    onClick={showReview}
-                  />
-                )}
-                {home &&
-                point &&
-                point[0] > 22.14 &&
-                point[0] < 22.58 &&
-                point[1] > 113.8 &&
-                point[1] < 114.45 ? (
-                  <Button
-                    label="Use Hong Kong LoD3"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      if (home.key === library?.active) close();
-                      else choose(home);
-                    }}
-                  />
-                ) : null}
-              </>
-            )}
-          </>
-        )}
+              </section>
+            </>
+          )}
+        </div>
+        {!saved || target ? (
+          <footer className="oat-world-actions">{actions()}</footer>
+        ) : null}
       </aside>
       <WorldMap
         focus={focus}
         bounds={saved || target ? null : bounds}
-        center={saved || target || (rectangle && !box) ? null : point}
-        first={saved || target ? null : first}
-        hint={hint}
-        select={select}
+        center={
+          target
+            ? (focus?.point ?? null)
+            : saved || (rectangle && !box)
+              ? null
+              : point
+        }
+        first={page === "edit" ? first : null}
+        hint={page === "edit" ? hint : ""}
+        select={page === "edit" && !disabled ? select : null}
       />
     </dialog>
   );

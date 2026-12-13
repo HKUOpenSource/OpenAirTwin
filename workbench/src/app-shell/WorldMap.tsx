@@ -1,8 +1,14 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { Globe2, Minus, Plus } from "lucide-react";
 import type { LeafletMouseEvent, Map as LeafletMap } from "leaflet";
 import leaflet from "../runtime/leaflet-runtime.ts";
 import { createEntryBasemap } from "../runtime/entry-basemap.ts";
 import type { Bounds, Point } from "./explorer-api.ts";
+
+const overview: Point = [23, 35];
+const minZoom = 2;
+const maxZoom = 18;
 
 interface Props {
   focus: { point: Point; zoom: number } | null;
@@ -10,7 +16,7 @@ interface Props {
   center: Point | null;
   first: Point | null;
   hint: string;
-  select: (point: Point) => void;
+  select: ((point: Point) => void) | null;
 }
 
 export function WorldMap({
@@ -23,23 +29,28 @@ export function WorldMap({
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const owner = useRef<LeafletMap | null>(null);
+  const [zoom, setZoom] = useState(minZoom);
   const [offline, setOffline] = useState(false);
   const choose = useEffectEvent((event: LeafletMouseEvent) => {
     const { lat, lng } = event.latlng.wrap();
-    select([lat, lng]);
+    select?.([lat, lng]);
   });
   useEffect(() => {
     if (!container.current) return;
     const map = leaflet
       .map(container.current, {
-        minZoom: 2,
-        maxZoom: 18,
+        minZoom,
+        maxZoom,
+        zoomControl: false,
         worldCopyJump: true,
         doubleClickZoom: false,
       })
-      .setView([23, 35], 2);
+      .setView(overview, minZoom);
     owner.current = map;
     map.on("click", choose);
+    map.on("zoomend", () => {
+      setZoom(map.getZoom());
+    });
     leaflet.control.scale({ imperial: false }).addTo(map);
     try {
       createEntryBasemap(map, {
@@ -130,13 +141,52 @@ export function WorldMap({
         ref={container}
         className="oat-world-map"
         data-testid="world-map"
+        data-editable={Boolean(select)}
         aria-label="World map"
       />
-      <div className="oat-world-hint" role="status">
-        {offline
-          ? "Basemap unavailable. You can still enter coordinates."
-          : hint}
+      <div
+        className="oat-entry-toolbar"
+        role="group"
+        aria-label="World map controls"
+      >
+        <IconButton
+          label="World view"
+          variant="ghost"
+          size="sm"
+          tooltip="World view"
+          icon={<Globe2 size={16} />}
+          onClick={() => {
+            owner.current?.setView(overview, minZoom);
+          }}
+        />
+        <IconButton
+          label="Zoom in"
+          variant="ghost"
+          size="sm"
+          tooltip="Zoom in"
+          icon={<Plus size={16} />}
+          isDisabled={zoom >= maxZoom}
+          onClick={() => {
+            owner.current?.zoomIn();
+          }}
+        />
+        <IconButton
+          label="Zoom out"
+          variant="ghost"
+          size="sm"
+          tooltip="Zoom out"
+          icon={<Minus size={16} />}
+          isDisabled={zoom <= minZoom}
+          onClick={() => {
+            owner.current?.zoomOut();
+          }}
+        />
       </div>
+      {hint || offline ? (
+        <div className="oat-world-hint" role="status">
+          {offline ? "Basemap unavailable" : hint}
+        </div>
+      ) : null}
     </div>
   );
 }

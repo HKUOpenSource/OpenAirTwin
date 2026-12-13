@@ -8,6 +8,9 @@ export interface Scene {
   buildings: number | null;
   tiles: number | null;
 }
+export function sceneName(scene: Scene) {
+  return scene.label.replace(/ · (Open3D HK|GlobalBuildingAtlas)$/u, "");
+}
 export interface Job {
   id: string;
   key: string;
@@ -86,8 +89,7 @@ export async function search(query: string): Promise<Place[]> {
     const point = coordinates(pair[0] ?? "", pair[1] ?? "");
     if (point) return [{ label: query, point }];
   }
-  if (Date.now() - lastSearch < 1100)
-    throw new Error("Wait a moment before searching again.");
+  if (Date.now() - lastSearch < 1100) throw new Error("Try again in a second.");
   lastSearch = Date.now();
   const params = new URLSearchParams({
     q: query.trim(),
@@ -98,8 +100,7 @@ export async function search(query: string): Promise<Place[]> {
     "https://nominatim.openstreetmap.org/search?" + params.toString(),
     { signal: AbortSignal.timeout(12000) },
   );
-  if (!response.ok)
-    throw new Error("Place search unavailable. Enter coordinates instead.");
+  if (!response.ok) throw new Error("Search unavailable. Enter coordinates.");
   const results = (await response.json()) as {
     display_name: string;
     lat: string;

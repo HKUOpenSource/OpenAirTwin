@@ -5,7 +5,10 @@ async function openExplorer(page) {
   const state = {
     version: "local",
     active: "home",
-    scenes: [{key: "home", label: "Hong Kong", provider: "open3dhk"}],
+    scenes: [
+      {key: "home", label: "Hong Kong", provider: "open3dhk"},
+      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, tiles: 4},
+    ],
     job: null,
   };
   await page.route("https://tiles.openfreemap.org/**", route => route.abort());
@@ -55,7 +58,8 @@ test("global search, explicit review, resume and cancellation preserve the HK ma
     lat: 48.86, lon: 2.35, radius_m: 1000, label: "Paris", include_odbl: true,
   }]]);
   await page.getByRole("button", {name: "Download and prepare"}).click();
-  await expect(page.getByText(/20% · Reading heights/)).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
+  await expect(page.getByText("Reading heights")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", {name: /World · 20%/}).click();
   await page.getByRole("button", {name: "Cancel preparation"}).click();
@@ -69,7 +73,7 @@ test("rectangle uses ordered WGS84 corners and edits invalidate an estimate", as
   const calls = await openExplorer(page);
   await page.getByPlaceholder("City, address or lat, lon").fill("48.86, 2.35");
   await page.getByRole("button", {name: "Find worldwide"}).click();
-  await page.getByRole("button", {name: "Rectangle", exact: true}).click();
+  await page.getByRole("radio", {name: "Rectangle", exact: true}).click();
   const map = page.getByTestId("world-map");
   await map.click({position: {x: 620, y: 450}});
   await expect(page.getByRole("button", {name: "Review area"})).toBeDisabled();
@@ -81,7 +85,31 @@ test("rectangle uses ordered WGS84 corners and edits invalidate an estimate", as
   expect(east).toBeGreaterThan(2.35);
   expect(south).toBeLessThan(48.86);
   expect(north).toBeGreaterThan(48.86);
+  await page.getByRole("button", {name: "Edit area"}).click();
   await page.getByLabel("Scene name", {exact: true}).fill("Edited");
   await expect(page.getByRole("button", {name: "Review area"})).toBeVisible();
   expect(calls).toHaveLength(1);
+});
+
+test("compact explorer keeps scene selection separate and actions visible on narrow screens", async ({page}) => {
+  await page.setViewportSize({width: 375, height: 740});
+  const calls = await openExplorer(page);
+  const dialog = page.getByRole("dialog", {name: "Global Scene Explorer"});
+  const review = dialog.getByRole("button", {name: "Review area"});
+  await expect(review).toBeInViewport({ratio: 1});
+  await expect(dialog.getByRole("link", {name: "GlobalBuildingAtlas"})).toHaveCount(0);
+  await dialog.getByRole("tab", {name: "My scenes"}).click();
+  await expect(dialog.getByText("Active", {exact: true})).toBeVisible();
+  await expect(review).toHaveCount(0);
+  await dialog.getByText("Paris", {exact: true}).click();
+  await expect(dialog.getByRole("button", {name: "Switch scene"})).toBeInViewport({ratio: 1});
+  await dialog.getByRole("button", {name: "Back"}).click();
+  await dialog.getByRole("tab", {name: "New area"}).click();
+  await dialog.getByLabel("Latitude", {exact: true}).fill("48.86");
+  await dialog.getByLabel("Longitude", {exact: true}).fill("2.35");
+  await review.click();
+  await expect(dialog.getByRole("link", {name: "GlobalBuildingAtlas"})).toBeVisible();
+  await expect(dialog.getByRole("button", {name: "Download and prepare"})).toBeInViewport({ratio: 1});
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(calls.map(([action]) => action)).toEqual(["estimate"]);
 });
