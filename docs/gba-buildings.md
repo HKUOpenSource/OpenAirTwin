@@ -394,6 +394,28 @@ An overhanging building keeps its full geometry without extending the
 measurement surface. The camera frames the selected ground whether the
 basemap is visible or hidden. Keep receiver grids within the loaded area.
 
+### LoD1 display
+
+GlobalBuildingAtlas scenes use flat face normals in both lightweight and
+standard materials. Roofs are lighter than walls, and the base of each
+wall darkens slightly near the ground. Existing indexed GLB files work
+without a new import. The viewer leaves the PLY solids, footprint indexes,
+radio materials and Sionna RT scene unchanged.
+
+On WebGL 2, **Auto** and **Quality** reuse a single soft contact mask for
+the selected buildings. This gives the buildings a short shadow on either
+the ground or the basemap. The mask is an illustration of ground contact.
+It cannot predict sunlight, visibility or radio coverage. It uses one
+single-channel texture up to 2048 × 2048 pixels. On large selections it can
+look softer. Hiding the building layer hides the shadows. **Fast** releases
+the mask and keeps the flat shading.
+
+The 3D Atlas map uses muted roads, parks and water. Labels, POIs and 2D
+building outlines remain available in the tile selector. The original
+Hong Kong scene and unrelated GeoJSON imports keep their existing styles.
+
+### Basemap controls
+
 Use **Basemap** beside the FPS indicator in the 3D toolbar to show or hide
 the map and its attribution. On narrow screens, use the layers icon in the
 same spot. The switch starts on. While hidden, new selections defer their 3D

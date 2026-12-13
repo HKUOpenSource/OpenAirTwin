@@ -81,7 +81,9 @@ function tileGeometry(tasks, bounds) {
  * performance estimates. It exists only to give the 3D view a map underlay.
  */
 export class ViewerBasemap {
-  constructor({scene, renderer} = {}) {
+  constructor({scene, renderer, contacts, appearance = "original"} = {}) {
+    this.appearance = appearance;
+    this.contacts = contacts;
     this.scene = scene;
     this.renderer = renderer;
     this.group = new THREE.Group();
@@ -178,7 +180,7 @@ export class ViewerBasemap {
       style: BASEMAP_STYLE,
       bounds,
       maxSize: SNAPSHOT_MAX_SIZE,
-      applyEntryStyle: false,
+      appearance: this.appearance,
     });
     if (selection !== this.selection) return null;
     this.snapshotCache.set(key, snapshot);
@@ -277,6 +279,7 @@ export class ViewerBasemap {
       polygonOffset: false,
     });
     material.toneMapped = false;
+    this.contacts?.apply(material);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.z = BASEMAP_ELEVATION_M;
     mesh.renderOrder = 1;

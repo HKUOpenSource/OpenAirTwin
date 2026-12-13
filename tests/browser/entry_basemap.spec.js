@@ -531,7 +531,8 @@ test("a pending snapshot cannot undo a toggle or start a duplicate request", asy
 });
 
 test("a failed basemap retries in place without changing the loaded tiles", async ({ page }) => {
-  const { requests } = await installFlatScene(page);
+  const { requests, scene } = await installFlatScene(page);
+  scene.provider = "globalbuildingatlas";
   const style = "https://tiles.openfreemap.org/styles/bright";
   let release;
   const paused = new Promise((resolve) => { release = resolve; });

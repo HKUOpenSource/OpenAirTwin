@@ -765,10 +765,13 @@ class FrontendRegressionTests(unittest.TestCase):
         api_source = read_static_js("api.js")
         app_source = read_frontend_js_modules()
 
-        self.assertIn(
-            "new ViewerBasemap({scene: this.scene, renderer: this.renderer})",
-            viewer_source,
-        )
+        options = re.search(r"new ViewerBasemap\(\{([^}]+)\}\)", viewer_source)
+        self.assertIsNotNone(options)
+        self.assertIn("scene: this.scene", options[1])
+        self.assertIn("renderer: this.renderer", options[1])
+        self.assertIn('appearance: this.atlas ? "ground" : "original"', options[1])
+        self.assertIn("contacts: this.contacts", options[1])
+        self.assertIn("this.contacts?.apply(material);", basemap_source)
         self.assertIn("this.scene.add(this.group);", basemap_source)
         self.assertIn('this.group.name = "viewer-basemap";', basemap_source)
         self.assertIn("mesh.userData.viewerBasemap = true;", basemap_source)

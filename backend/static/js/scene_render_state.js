@@ -61,7 +61,7 @@ export function createSceneRenderStateController(context) {
       viewerRef.modulePromise = import("/js/viewer.js?v=20260722-radar-screen-labels");
     }
     const {Viewer} = await viewerRef.modulePromise;
-    const realViewer = new Viewer(hosts.require("view"));
+    const realViewer = new Viewer(hosts.require("view"), state.manifest?.scene);
     realViewer.__ready = true;
     viewerRef.current = realViewer;
     applyPerformanceSettingsToViewer();

@@ -3,7 +3,10 @@ import type { Map as LeafletMap } from "leaflet";
 import { Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
 import basemapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
-import { createEntryBasemapStyle } from "./entry-basemap.style.ts";
+import {
+  createEntryBasemapStyle,
+  createGroundBasemapStyle,
+} from "./entry-basemap.style.ts";
 import leaflet from "./leaflet-runtime.ts";
 import "./entry-basemap.css";
 
@@ -31,7 +34,7 @@ interface BasemapSnapshotOptions {
   style: string;
   bounds: BasemapSnapshotBounds;
   maxSize?: number;
-  applyEntryStyle?: boolean;
+  appearance?: "entry" | "ground" | "original";
 }
 
 function waitForMapEvent(
@@ -89,7 +92,7 @@ export async function renderBasemapSnapshot({
   style,
   bounds,
   maxSize = 1536,
-  applyEntryStyle = true,
+  appearance = "entry",
 }: BasemapSnapshotOptions): Promise<HTMLCanvasElement> {
   const context = document.createElement("canvas").getContext("webgl2");
   if (!context) throw new Error("WebGL2 is unavailable");
@@ -126,12 +129,14 @@ export async function renderBasemapSnapshot({
     await waitForMapEvent(activeMap, "load", 15000, () => {
       activeMap.setStyle(
         style,
-        applyEntryStyle
-          ? {
+        appearance === "original"
+          ? undefined
+          : {
               transformStyle: (_previous, next) =>
-                createEntryBasemapStyle(next),
-            }
-          : undefined,
+                appearance === "ground"
+                  ? createGroundBasemapStyle(next)
+                  : createEntryBasemapStyle(next),
+            },
       );
     });
     await waitForMapEvent(activeMap, "idle", 18000, () => {
@@ -170,7 +175,9 @@ export async function renderBasemapSnapshot({
       throw new Error("Could not create basemap snapshot canvas");
     // The 3D ground plane is viewed at a grazing angle and downsampled, which
     // otherwise washes out road and label contrast.
-    outputContext.filter = "saturate(1.65) contrast(1.28) brightness(0.96)";
+    if (appearance !== "ground") {
+      outputContext.filter = "saturate(1.65) contrast(1.28) brightness(0.96)";
+    }
     outputContext.drawImage(
       source,
       nw.x * sx,

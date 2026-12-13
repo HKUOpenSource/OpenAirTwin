@@ -514,3 +514,83 @@ test("Radar chart renders the maximum bounded matrix without a call-stack overfl
   expect(rendered.width).toBeGreaterThan(0);
   expect(rendered.height).toBeGreaterThan(0);
 });
+
+test("Atlas shadows follow building visibility without changing the indexed model", async ({ page }) => {
+  await openModulePage(page);
+  const result = await page.evaluate(async () => {
+    const THREE = await import("/lib/three.module.js");
+    const { Viewer } = await import("/js/viewer.js");
+    const viewer = new Viewer(document.createElement("canvas"), { provider: "globalbuildingatlas" });
+    const { renderer } = viewer;
+    renderer.debug.checkShaderErrors = true;
+    const camera = new THREE.OrthographicCamera(-12, 12, 12, -12, 1, 100);
+    camera.position.z = 60;
+    const target = new THREE.WebGLRenderTarget(96, 96);
+    // A shared, smooth-normal GLB equivalent. Keep both caps and all walls.
+    const box = new THREE.BufferGeometry();
+    box.setAttribute("position", new THREE.Float32BufferAttribute([
+      -4,-4,0, 4,-4,0, 4,4,0, -4,4,0, -4,-4,12, 4,-4,12, 4,4,12, -4,4,12,
+    ], 3));
+    box.setIndex([
+      0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 1,2,6, 1,6,5,
+      2,3,7, 2,7,6, 3,0,4, 3,4,7,
+    ]);
+    box.computeVertexNormals();
+    const originalNormals = box.getAttribute("normal");
+    const makeBundle = (category) => ({ category, bundle_id: category, tile: "test", mesh_count: 1 });
+    const ground = makeBundle("TERRAIN_TB");
+    const building = makeBundle("BUILDING");
+    viewer.loader.loadAsync = async (url) => url.endsWith("BUILDING")
+      ? box : new THREE.PlaneGeometry(24, 24);
+    const render = () => {
+      renderer.setRenderTarget(target);
+      renderer.render(viewer.scene, camera);
+      const sample = (x) => {
+        const data = new Uint8Array(4);
+        renderer.readRenderTargetPixels(target, x, 48, 1, 1, data);
+        return data[0];
+      };
+      const values = [sample(38), sample(58), sample(68), sample(84)];
+      renderer.setRenderTarget(null);
+      return values;
+    };
+    await viewer.syncBundles([ground, building]);
+    const object = viewer.modelEntries.get("BUILDING").object;
+    const first = viewer.contacts.target;
+    let released = 0;
+    first.addEventListener("dispose", () => released++);
+    const modes = [];
+    for (const light of [true, false]) {
+      viewer.setLightweightMaterials(light);
+      const [left, right, shadow, clear] = render();
+      viewer.setCategoryVisible("BUILDING", false);
+      const hidden = render()[2];
+      viewer.setCategoryVisible("BUILDING", true);
+      modes.push({
+        flat: object.material.flatShading,
+        roof: left > 0 && Math.abs(left - right) <= 1,
+        contact: clear > shadow + 5 && hidden === clear,
+        cached: first === viewer.contacts.target,
+      });
+    }
+    const unchanged = object.geometry === box && box.index.count === 36 &&
+      box.attributes.position.count === 8 && originalNormals === box.attributes.normal;
+    viewer.setPerformanceMode("fast");
+    const [, , nearWall, clear] = render();
+    const fast = viewer.contacts.target === null && nearWall === clear;
+    viewer.setPerformanceMode("quality");
+    const rebuilt = viewer.contacts.target !== null && viewer.contacts.target !== first;
+    await viewer.syncBundles([ground]);
+    const removed = viewer.contacts.target === null;
+    const glError = renderer.getContext().getError();
+    target.dispose();
+    viewer.clearModels();
+    viewer.dispose();
+    return { modes, unchanged, released, fast, rebuilt, removed, glError };
+  });
+  const expected = { flat: true, roof: true, contact: true, cached: true };
+  expect(result).toEqual({
+    modes: [expected, expected], unchanged: true, released: 1,
+    fast: true, rebuilt: true, removed: true, glError: 0,
+  });
+});
