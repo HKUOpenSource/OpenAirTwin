@@ -19,7 +19,15 @@ export function createPerformancePanelController(context) {
     const supported = scene.basemap_underlay ?? scene.capabilities?.basemap_underlay
       ?? scene.source_format === "geojson";
     if (!supported || scene.provider === "open3dhk") return null;
-    basemapKey = `openairtwin.basemap.${manifest.scene_id}`;
+    // Managed GBA scene IDs already encode the area and source. Keep their
+    // saved settings. CLI imports can share an ID even across different cities.
+    const id = manifest.scene_id;
+    const key = manifest.scene_key;
+    const generation = scene.generation_id;
+    const managed = key === id && /^gba-[0-9a-f]{24}$/.test(id);
+    basemapKey = managed || (!key && !generation)
+      ? `openairtwin.basemap.${id}`
+      : `openairtwin.basemap.v2.${JSON.stringify([key, id, generation])}`;
     try {
       return localStorage.getItem(basemapKey) !== "off";
     } catch {
@@ -155,6 +163,7 @@ export function createPerformancePanelController(context) {
         mode: state.performance.mode,
         lightweightMaterials: Boolean(state.performance.lightweightMaterials),
         basemapVisible: state.performance.basemapVisible,
+        basemapStatus: viewer.getBasemapStatus?.() ?? "idle",
         fps: fpsText,
         dpr: dprText,
         drawCalls: formatCompactCount(stats.renderCalls, 0),
@@ -171,6 +180,11 @@ export function createPerformancePanelController(context) {
     applyPerformanceSettingsToViewer,
     populatePerformanceControls,
     setBasemapVisibility,
+    retryBasemap() {
+      if (!state.performance.basemapVisible) return;
+      getViewer().retryBasemap();
+      syncPerformanceUi();
+    },
     setCategoryVisibility,
     showAllCategories() {
       setAllCategoryVisibility(true);

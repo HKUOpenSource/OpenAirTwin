@@ -486,6 +486,7 @@ def test_server_switch_and_stale_clients(library, monkeypatch, tmp_path):
             updated = json.load(response)
             assert updated["scene_token"] != original
             assert updated["scene_id"] == key
+            assert updated["scene_key"] == key
         for request in (
             Request(url+"scene/bundle/any?scene="+original),
             Request(url+"rt/scene-selection", b"{}", {"X-OAT-Scene": original}),

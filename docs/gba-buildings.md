@@ -147,8 +147,11 @@ All building imports use Shapely during mesh generation.
   8 MiB per range. Review rejects indexes over 8 MiB per tile or selections
   over 256 MiB of compressed building data. Choose a smaller area if needed.
 - Preparation requires matching HTTP 206 ranges, file size and strong ETag.
-  An unavailable index, stale file or incompatible response stops the import.
-  To change providers, select **Full download**, review and confirm again.
+  If the source changes, review the area again to refresh the index. If a
+  transfer times out, check the connection and retry. If the disk fills up
+  during preparation, free space and retry. The Explorer never starts a full
+  download automatically. To change providers, select **Full download**,
+  review and confirm again.
   The CLI and API clients omitting `access` retain the official path.
 - The server filters individual bounding boxes inclusively, preserves entire
   footprints and projects WKB coordinates from longitude/latitude to EPSG:3857.
@@ -393,10 +396,18 @@ basemap is visible or hidden. Keep receiver grids within the loaded area.
 
 Use **Basemap** beside the FPS indicator in the 3D toolbar to show or hide
 the map and its attribution. On narrow screens, use the layers icon in the
-same spot. The switch starts on. The browser remembers the setting for each
-scene on this server. While hidden, new selections defer their 3D snapshot
-until you turn the map back on. The **Map** button still opens the 2D tile
-selector. The original Hong Kong terrain has no flat map overlay or switch.
+same spot. The switch starts on. While hidden, new selections defer their 3D
+snapshot until you turn the map back on. If the map fails to load, choose
+**Retry** under the toolbar. This reloads only the map for the current tiles
+and keeps the buildings and simulation in place. The **Map** button still
+opens the 2D tile selector. The original Hong Kong terrain has no flat map
+overlay or switch.
+
+The browser remembers the setting per scene on this server, including after
+a rename. Existing Explorer settings carry over. CLI imports can share a
+scene ID, so their settings are now separate for each library entry and
+generation. An older setting saved only by a shared ID is ignored. The first
+time you open such an import after upgrading, the map starts on.
 
 The basemap underlay lives in its own Three.js group. It is never ray-cast,
 never included in scene bounds or performance estimates, and never sent to

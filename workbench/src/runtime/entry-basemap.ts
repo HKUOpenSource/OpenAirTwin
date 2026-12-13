@@ -36,8 +36,9 @@ interface BasemapSnapshotOptions {
 
 function waitForMapEvent(
   map: MapLibreMap,
-  eventName: "load" | "idle",
+  eventName: "load" | "idle" | "render",
   timeoutMs: number,
+  start: () => void,
 ) {
   return new Promise<void>((resolve, reject) => {
     let settled = false;
@@ -45,9 +46,13 @@ function waitForMapEvent(
       if (settled) return;
       settled = true;
       map.off(eventName, onEvent);
+      map.off("error", onError);
       window.clearTimeout(timer);
       if (error) reject(error);
       else resolve();
+    };
+    const onError = ({ error }: { error: { message: string } }) => {
+      finish(new Error(error.message));
     };
     const onEvent = () => {
       finish();
@@ -55,7 +60,13 @@ function waitForMapEvent(
     const timer = window.setTimeout(() => {
       finish(new Error(`MapLibre ${eventName} timed out`));
     }, timeoutMs);
-    map.once(eventName, onEvent);
+    map.on(eventName, onEvent);
+    map.on("error", onError);
+    try {
+      start();
+    } catch (reason) {
+      finish(reason instanceof Error ? reason : new Error(String(reason)));
+    }
   });
 }
 
@@ -111,47 +122,34 @@ export async function renderBasemapSnapshot({
       fadeDuration: 0,
       canvasContextAttributes: { preserveDrawingBuffer: true },
     });
-    const loaded = waitForMapEvent(map, "load", 15000);
-    map.setStyle(
-      style,
-      applyEntryStyle
-        ? { transformStyle: (_previous, next) => createEntryBasemapStyle(next) }
-        : undefined,
-    );
-    await loaded;
     const activeMap = map;
-    activeMap.fitBounds(
-      [
-        [bounds.west, bounds.south],
-        [bounds.east, bounds.north],
-      ],
-      { padding: 0, animate: false, duration: 0 },
-    );
-    await waitForMapEvent(activeMap, "idle", 10000).catch(() => {});
-    const tileDeadline = performance.now() + 8000;
-    while (!activeMap.areTilesLoaded() && performance.now() < tileDeadline) {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
-    }
-    // Capture after a completed MapLibre render. preserveDrawingBuffer keeps
-    // the WebGL frame readable after the render pass.
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-      activeMap.once("render", finish);
+    await waitForMapEvent(activeMap, "load", 15000, () => {
+      activeMap.setStyle(
+        style,
+        applyEntryStyle
+          ? {
+              transformStyle: (_previous, next) =>
+                createEntryBasemapStyle(next),
+            }
+          : undefined,
+      );
+    });
+    await waitForMapEvent(activeMap, "idle", 18000, () => {
+      activeMap.fitBounds(
+        [
+          [bounds.west, bounds.south],
+          [bounds.east, bounds.north],
+        ],
+        { padding: 0, animate: false, duration: 0 },
+      );
+    });
+    // Never cache a partial or timed-out frame as a successful snapshot.
+    await waitForMapEvent(activeMap, "render", 2000, () => {
       activeMap.triggerRepaint();
-      window.setTimeout(finish, 2000);
     });
-    await new Promise<void>((resolve) => {
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          resolve();
-        });
-      });
-    });
+    if (!activeMap.areTilesLoaded()) {
+      throw new Error("Basemap tiles unavailable");
+    }
     const source = activeMap.getCanvas();
     const output = document.createElement("canvas");
     // fitBounds can add margins for long, thin selections or capped zoom.

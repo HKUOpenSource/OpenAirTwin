@@ -492,13 +492,14 @@ export class Viewer {
    * The basemap is retained in its own group and is never added to the model
    * group, so ray picking, scene bounds and Sionna RT calculations ignore it.
    */
-  async setBasemapSelection(tileIds = [], coverageTiles = []) {
+  async setBasemapSelection(tileIds = [], coverageTiles = [], onSettled) {
     if (!this.basemap) {
       return false;
     }
     return this.basemap.update({
       tileIds,
       coverageTiles,
+      onSettled,
     });
   }
 
@@ -512,6 +513,14 @@ export class Viewer {
 
   setBasemapAttributionVisible(visible) {
     this.basemap?.setAttributionVisible?.(Boolean(visible));
+  }
+
+  getBasemapStatus() {
+    return this.basemap?.status ?? "idle";
+  }
+
+  retryBasemap() {
+    this.basemap?.retry();
   }
 
   getBasemapActive() {

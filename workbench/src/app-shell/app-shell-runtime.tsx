@@ -58,6 +58,7 @@ const SHELL_AND_CONTROL_COMMANDS = new Set([
   "entry.sidebar.toggle",
   "entry.tile.toggle",
   "loading.cancel",
+  "performance.basemap.retry",
   "performance.basemap.toggle",
   "performance.categories.hideHeavy",
   "performance.categories.showAll",

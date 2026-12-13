@@ -216,6 +216,9 @@ async function handleAppShellCommand(command) {
     performancePanel.syncPerformanceUi();
     return;
   }
+  if (command.name === "performance.basemap.retry") {
+    return performancePanel.retryBasemap();
+  }
   if (command.name === "performance.basemap.toggle") {
     return performancePanel.setBasemapVisibility(payload.checked);
   }

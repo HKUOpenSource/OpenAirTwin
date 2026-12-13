@@ -272,6 +272,7 @@ export function createSceneLoaderController(context, {
         getViewer().setBasemapSelection?.(
           [...selectedTiles],
           state.entry.coverage?.tiles || [],
+          syncPerformanceUi,
         );
       } else {
         getViewer().clearBasemap?.();

@@ -113,6 +113,16 @@ export class ViewerBasemap {
     return this.attribution;
   }
 
+  get status() {
+    if (!this.group.visible || !this.selection) return "idle";
+    if (this.active) return "ready";
+    return this.selection.pending ? "loading" : "failed";
+  }
+
+  retry() {
+    if (this.status === "failed") this.#ensurePlanes();
+  }
+
   setVisible(visible) {
     this.group.visible = Boolean(visible);
     this.#syncAttribution();
@@ -180,13 +190,14 @@ export class ViewerBasemap {
     return snapshot;
   }
 
-  async update({tileIds = [], coverageTiles = []} = {}) {
+  async update({tileIds = [], coverageTiles = [], onSettled} = {}) {
     const previous = this.selection;
     if (!previous || previous.coverageTiles !== coverageTiles || previous.tileIds.length !== tileIds.length
         || tileIds.some((id, i) => previous.tileIds[i] !== id)) {
       this.clear();
       this.selection = {tileIds: [...tileIds], coverageTiles, pending: null};
     }
+    this.selection.onSettled = onSettled;
     return this.#ensurePlanes();
   }
 
@@ -196,9 +207,15 @@ export class ViewerBasemap {
     if (this.active) return true;
     // A toggle keeps the same snapshot and texture. A new selection owns a
     // separate promise so an older completion cannot change the current map.
-    selection.pending ??= this.#buildPlanes(selection).finally(() => {
-      selection.pending = null;
-    });
+    selection.pending ??= this.#buildPlanes(selection)
+      .catch((error) => {
+        if (selection === this.selection) console.warn("3D basemap snapshot unavailable", error);
+        return false;
+      })
+      .finally(() => {
+        selection.pending = null;
+        if (selection === this.selection && this.group.visible) selection.onSettled?.();
+      });
     return selection.pending;
   }
 
@@ -217,7 +234,7 @@ export class ViewerBasemap {
       const corners = coverage?.wgs84_corners;
       if (!wgs84 || corners.length !== 4 || !Array.isArray(local) || local.length !== 4
           || !local.every(Number.isFinite) || local[0] >= local[2] || local[1] >= local[3]) {
-        continue;
+        return false;
       }
       tasks.push({wgs84, local, corners, grid: coverage.local_grid});
     }
@@ -235,12 +252,7 @@ export class ViewerBasemap {
       {west: 180, east: -180, south: 90, north: -90},
     );
 
-    let snapshot = null;
-    try {
-      snapshot = await this.#snapshot(wgs84Union, selection);
-    } catch (error) {
-      console.warn("3D basemap snapshot unavailable", error);
-    }
+    const snapshot = await this.#snapshot(wgs84Union, selection);
     if (!snapshot || selection !== this.selection) {
       return false;
     }

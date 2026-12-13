@@ -48,6 +48,8 @@ function createViewerStub() {
     clearBasemap() {},
     setBasemapVisible() {},
     setBasemapAttributionVisible() {},
+    getBasemapStatus() { return "idle"; },
+    retryBasemap() {},
     getBasemapActive() { return false; },
     resetView() {},
     pickOnSurface() { return null; },

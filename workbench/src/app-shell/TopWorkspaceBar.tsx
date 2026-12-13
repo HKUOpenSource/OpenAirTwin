@@ -15,8 +15,10 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
   Activity,
+  CircleAlert,
   Download,
   Layers,
+  LoaderCircle,
   Map as MapIcon,
   PanelLeft,
   PanelRight,
@@ -45,7 +47,13 @@ const MODE_OPTIONS: readonly {
   { id: "radar", label: "Radar" },
 ];
 
-function BasemapControl({ visible }: { readonly visible: boolean }) {
+function BasemapControl({
+  visible,
+  status,
+}: {
+  readonly visible: boolean;
+  readonly status: ShellSnapshot["performance"]["basemapStatus"];
+}) {
   const dispatch = useUiCommand();
   function setVisible(checked: boolean) {
     void dispatch({
@@ -56,6 +64,32 @@ function BasemapControl({ visible }: { readonly visible: boolean }) {
 
   return (
     <>
+      {visible && (status === "loading" || status === "failed") ? (
+        <div className="oat-basemap-status" role="status" data-status={status}>
+          {status === "loading" ? (
+            <>
+              <LoaderCircle size={14} aria-hidden="true" />
+              <Text type="supporting">Loading basemap…</Text>
+            </>
+          ) : (
+            <>
+              <CircleAlert size={15} aria-hidden="true" />
+              <Text type="supporting">Basemap unavailable</Text>
+              <Button
+                label="Retry"
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  void dispatch({
+                    name: "performance.basemap.retry",
+                    payload: undefined,
+                  });
+                }}
+              />
+            </>
+          )}
+        </div>
+      ) : null}
       <div className="oat-basemap-switch">
         <Tooltip
           content="Show or hide the map beneath buildings"
@@ -238,7 +272,10 @@ export function TopWorkspaceBar({
 
         {shell.performance.visible &&
         shell.performance.basemapVisible !== null ? (
-          <BasemapControl visible={shell.performance.basemapVisible} />
+          <BasemapControl
+            visible={shell.performance.basemapVisible}
+            status={shell.performance.basemapStatus}
+          />
         ) : null}
 
         {shell.performance.visible ? (

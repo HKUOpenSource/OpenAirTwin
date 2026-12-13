@@ -97,6 +97,7 @@
 
   /* Top Workspace Bar */
   .oat-topbar {
+    position: relative;
     pointer-events: auto;
     height: var(--oat-topbar-height);
     background: var(--oat-surface-glass-strong);
@@ -123,6 +124,42 @@
     justify-content: center;
     flex: 0 1 auto;
     min-width: 0;
+  }
+
+  .oat-basemap-status {
+    position: absolute;
+    inset-block-start: calc(100% + 10px);
+    inset-inline-end: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px 6px 12px;
+    border: 1px solid var(--oat-border-hairline);
+    border-radius: 10px;
+    background: var(--oat-surface-glass-strong);
+    box-shadow: var(--oat-shadow-floating);
+    white-space: nowrap;
+  }
+
+  .oat-basemap-status[data-status="failed"] > svg {
+    color: var(--color-icon-warning, #955700);
+  }
+
+  .oat-basemap-status[data-status="loading"] {
+    padding: 8px 12px;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .oat-basemap-status[data-status="loading"] > svg {
+      animation: oat-basemap-spin 1s linear infinite;
+    }
+  }
+
+  @keyframes oat-basemap-spin {
+    to {
+      transform: rotate(1turn);
+    }
   }
 
   .oat-basemap-compact {

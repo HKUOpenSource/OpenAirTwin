@@ -727,6 +727,9 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/scene/manifest":
             payload = self.app_state.manifest.to_api_dict()
+            # A stable library identity for browser settings, separate from the
+            # short-lived token used to guard requests during a scene switch.
+            payload["scene_key"] = getattr(self.app_state, "scene_key", "home")
             if hasattr(self.app_state, "scene_token"):
                 payload["scene_token"] = self.app_state.scene_token
             self.send_json(payload)

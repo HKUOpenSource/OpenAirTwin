@@ -329,7 +329,7 @@ test("generated coverage failure stays isolated and reloads the same scene", asy
   expect(hkRequests).toEqual([]);
 });
 
-async function installFlatScene(page, { beforeSnapshot } = {}) {
+async function installFlatScene(page, { beforeSnapshot, identity = {} } = {}) {
   const tiles = [0, 9].map((i) => {
     const west = i / 100;
     const east = (i + 1) / 100;
@@ -352,10 +352,10 @@ async function installFlatScene(page, { beforeSnapshot } = {}) {
     await route.fulfill({ json: { version: 8, sources: {}, layers: [fixtureStyle.layers[0]] } });
   });
   await page.route("**/api/scene/manifest", (route) => route.fulfill({
-    json: { scene_id: scene.scene_id, scene, tiles, bundles: [], meshes: [], integrity: {} },
+    json: { ...identity, scene_id: scene.scene_id, scene, tiles, bundles: [], meshes: [], integrity: {} },
   }));
   await page.route("**/api/scene/coverage", (route) =>
-    route.fulfill({ json: { scene_id: scene.scene_id, tiles } }),
+    route.fulfill({ json: { scene_id: scene.scene_id, generation_id: scene.generation_id, tiles } }),
   );
   await page.route("**/api/rt/scene-selection", (route) => {
     const selected = route.request().postDataJSON().tile_ids;
@@ -370,7 +370,8 @@ async function installFlatScene(page, { beforeSnapshot } = {}) {
 async function enterFlatScene(page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Load Selected Tiles" }).click();
-  await expect(page.getByTestId("top-workspace-bar")).toBeVisible();
+  // Software WebGL can take a while to initialise after a full navigation.
+  await expect(page.getByTestId("top-workspace-bar")).toBeVisible({ timeout: 30000 });
 }
 
 async function mapLayer(page) {
@@ -518,6 +519,7 @@ test("a pending snapshot cannot undo a toggle or start a duplicate request", asy
     await toggle.press("Space");
     await toggle.press("Space");
     await expect(toggle).not.toBeChecked();
+    await expect(page.getByText("Loading basemap…")).toHaveCount(0);
   } finally {
     release();
   }
@@ -526,4 +528,61 @@ test("a pending snapshot cannot undo a toggle or start a duplicate request", asy
   await toggle.press("Space");
   await expect(page.locator(".viewerBasemapAttribution")).toBeVisible();
   expect(requests.snapshots).toBe(1);
+});
+
+test("a failed basemap retries in place without changing the loaded tiles", async ({ page }) => {
+  const { requests } = await installFlatScene(page);
+  const style = "https://tiles.openfreemap.org/styles/bright";
+  let release;
+  const paused = new Promise((resolve) => { release = resolve; });
+  const fail = async (route) => {
+    await paused;
+    await route.abort();
+  };
+  await page.route(style, fail);
+  const status = page.locator(".oat-basemap-status");
+  const attribution = page.locator(".viewerBasemapAttribution");
+  try {
+    await enterFlatScene(page);
+    await expect(status).toHaveText("Loading basemap…");
+    await expect(attribution).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(status).toContainText("Basemap unavailable", { timeout: 22000 });
+  await expect(page.getByRole("switch", { name: "Basemap" })).toBeChecked();
+  await expect(attribution).toBeHidden();
+  expect(await mapLayer(page)).toMatchObject({ visible: false, count: 0 });
+  const retry = status.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 375, height: 740 });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await page.unroute(style, fail);
+  await retry.click();
+  await expect(attribution).toBeVisible({ timeout: 22000 });
+  await expect(status).toHaveCount(0);
+  expect(await mapLayer(page)).toMatchObject({ visible: true, count: 1 });
+  expect(requests.snapshots).toBe(1);
+  expect(requests.selections).toHaveLength(1);
+});
+
+test("shared scene IDs keep independent basemap preferences across library entries", async ({ page }) => {
+  test.setTimeout(100000);
+  const identity = { scene_key: "local-a" };
+  const { scene } = await installFlatScene(page, { identity });
+  scene.generation_id = "shared-import";
+  const toggle = page.getByRole("switch", { name: "Basemap" });
+  await enterFlatScene(page);
+  await toggle.press("Space");
+  await expect(toggle).not.toBeChecked();
+  identity.scene_key = "local-b";
+  await enterFlatScene(page);
+  await expect(toggle).toBeChecked();
+  identity.scene_key = "local-a";
+  scene.label = "Renamed";
+  await enterFlatScene(page);
+  await expect(toggle).not.toBeChecked();
+  scene.generation_id = "new-import";
+  await enterFlatScene(page);
+  await expect(toggle).toBeChecked();
 });
