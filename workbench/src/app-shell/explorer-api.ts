@@ -1,6 +1,8 @@
 export type Point = [lat: number, lon: number];
 export type Bounds = [west: number, south: number, east: number, north: number];
+export type Access = "on_demand" | "full";
 export interface Scene {
+  access?: Access | null;
   key: string;
   label: string;
   provider: string;
@@ -55,7 +57,7 @@ export interface Library {
   scenes: Scene[];
   job: Job | null;
 }
-export type Estimate = { key: string; bounds: Bounds } & (
+export type Estimate = { key: string; bounds: Bounds; access: Access } & (
   | { ready: true }
   | {
       ready: false;
@@ -64,6 +66,7 @@ export type Estimate = { key: string; bounds: Bounds } & (
       cached: number;
       files: number;
       bytes: number;
+      index_bytes: number;
       unknown: number;
       free: number;
       enough: boolean;

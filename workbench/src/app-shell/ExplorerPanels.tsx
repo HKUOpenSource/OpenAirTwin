@@ -420,10 +420,23 @@ export function ReviewSummary({
                 : displaySize(review.bytes) + " to download"}
           </h3>
           <dl className="oat-world-facts">
-            <dt>Cached files</dt>
+            <dt>Data access</dt>
             <dd>
-              {review.cached} of {review.files}
+              {review.access === "on_demand" ? "On demand" : "Full download"}
             </dd>
+            {review.access === "on_demand" ? (
+              <>
+                <dt>Index received</dt>
+                <dd>{displaySize(review.index_bytes)}</dd>
+              </>
+            ) : (
+              <>
+                <dt>Cached files</dt>
+                <dd>
+                  {review.cached} of {review.files}
+                </dd>
+              </>
+            )}
             <dt>Free space</dt>
             <dd>{displaySize(review.free)}</dd>
             <dt>Source tiles</dt>
@@ -466,6 +479,17 @@ export function ReviewSummary({
                   ODbL 1.0
                 </a>
               </>
+            ) : null}
+            {review.access === "on_demand" ? (
+              <div>
+                <a
+                  href="https://source.coop/tge-labs/globalbuildingatlas-lod1"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Taylor Geospatial · Source Cooperative
+                </a>
+              </div>
             ) : null}
             <div>Non-commercial use only.</div>
           </div>

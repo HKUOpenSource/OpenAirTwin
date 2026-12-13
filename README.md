@@ -34,7 +34,7 @@
 ## Features
 
 - **3D City Digital Twin** — Load real-world 3D urban tiles on demand, including buildings, terrain, infrastructure, and vegetation, for site-specific ray tracing.
-- **Global Building Data** — Build on-demand global building scenes from the official GlobalBuildingAtlas dataset for regions outside the bundled Hong Kong LoD3 coverage, without replacing the local high-detail pipeline.
+- **Global Building Data** — Build GlobalBuildingAtlas scenes from a hosted selection or the official full tiles for regions outside the bundled Hong Kong LoD3 coverage, without replacing the local high-detail pipeline.
 - **Link Analysis** — Compute 3D multipath propagation between configurable Tx/Rx antenna arrays, and inspect ray geometry, received power, CIR, and power delay profiles.
 - **Mobility Simulation** — Evaluate time-varying multipath channels along 3D trajectories with synchronized per-step metrics and interactive path playback.
 - **Radio Map** — Generate terrain-following coverage and path-gain heatmaps across dense urban scenes for blockage and deployment analysis.
@@ -124,9 +124,12 @@ outside the bundled Hong Kong LoD3 scene. It is loaded into a separate, dedicate
 scene root. The bundled `scene/` remains available.
 
 From the entry map, click **Explore world**, search for a place or enter
-WGS84 coordinates, and select a square or rectangle. **Review area** checks
-official tile availability, estimated download size and local cache hits.
-Confirm preparation, then open the result from **My scenes**. Switching
+WGS84 coordinates, and select a square or rectangle. **On demand** uses
+[Taylor Geospatial’s conversion on Source Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1).
+**Review area** reads its spatial index and shows the remaining download.
+Choose **Full download** for official files, offline cache reuse or excluding
+ODbL footprints. Each mode requires explicit confirmation. Open the prepared
+scene from **My scenes**. Switching
 resets the workspace for the shared server. See the
 [Explorer workflow](docs/gba-buildings.md#global-scene-explorer) for limits
 and caching.

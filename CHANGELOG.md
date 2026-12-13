@@ -10,6 +10,9 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 - Added a separate Global Scene Explorer for worldwide place search, area
   selection, cache-aware GBA download estimates, background preparation and
   switching between local scenes without restarting the server.
+- Added on-demand GlobalBuildingAtlas imports via Source Cooperative with
+  a separate index and download estimate. Full official downloads remain
+  available for offline reuse.
 - Added scene sizes and a 30-second undo window for Explorer deletions.
   Imported GBA scenes can be hidden and shown again without changing files.
 - Added scene search, sorting, display names, geographic details and a storage

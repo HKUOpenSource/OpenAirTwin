@@ -290,6 +290,16 @@ function SceneInfo({
       <dl className="oat-world-facts">
         <dt>Source</dt>
         <dd>{source}</dd>
+        {scene.access ? (
+          <>
+            <dt>Data access</dt>
+            <dd>
+              {scene.access === "on_demand"
+                ? "On demand · Source Cooperative"
+                : "Full download"}
+            </dd>
+          </>
+        ) : null}
         <dt>Scene</dt>
         <dd>
           {home

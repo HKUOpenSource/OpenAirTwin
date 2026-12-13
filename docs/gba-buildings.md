@@ -40,23 +40,25 @@ replace LoD3 facade, roof, or terrain detail.
    preview. **Review area** resolves the precise WGS84 bounds and official
    5-degree tile IDs. Keep each side within 20 km and split areas crossing
    the date line. Each import accepts up to 100,000 matching source features.
-3. Review fetches the official index on first use and checks sizes for missing
-   files. Unknown sizes are marked separately. Budget for the full source
-   files, extracted data, meshes and bundles. The server reserves 512 MiB
-   of free space during preparation. Estimates expire after 15 minutes.
-4. Choose **Download and prepare** or **Prepare from cache**. One background
-   job runs per server. Close and reopen the dialog to check progress.
-   Cancellation takes effect at a download or processing checkpoint. A network
-   read may need to finish first. Validated files remain in `gba-cache/`.
-   A later import can reuse files but still scans the source for a new area.
-   Moving the map never initiates a building download or changes the simulation.
+3. Choose **Data access**. **On demand** (default) reads the index of the
+   hosted conversion on review. The estimate separates index bytes already
+   received from the remaining download. Choose **Full download** for the
+   official dataset, for offline reuse of cached tiles, or to exclude ODbL
+   footprints. Review then checks the official index and missing file sizes.
+   Unknown sizes are shown separately. Estimates expire after 15 minutes.
+4. Confirm preparation. The server reserves 512 MiB of free space in
+   addition to the estimated transfer. Allow space for meshes and bundles.
+   One job runs per server. Reopen the dialog to check progress. Cancellation
+   takes effect at a download or processing checkpoint. A network read may
+   need to finish first. Moving the map never starts a building download or
+   changes the simulation.
 5. In **My scenes**, select a scene and confirm the switch. The browser
    reloads with the new scene's entry map. Review the selected tiles and load
    them to enter 3D. Use the same dialog to return to Hong Kong.
 
 The library lives under `OAT_GENERATED_ROOT` (normally `generated/`). New
 scenes are published under `world-scenes/` only after validation. Identical
-areas and ODbL choices reuse the prepared scene regardless of its label.
+areas, access modes and ODbL choices reuse the prepared scene regardless of its label.
 The list also includes the startup scene and marked GBA imports placed
 directly under the generated directory. Restarting the server returns to the
 startup scene and preserves completed scenes. Running jobs end with the server.
@@ -118,7 +120,8 @@ by a different amount on volumes with compression or shared file blocks.
 confirmation also calls out unfinished downloads. Clearing is permanent.
 A later import may need to download these files again.
 
-- A local scene, hidden import or pending deletion protects its source tiles.
+- A local scene, hidden import or pending deletion protects its merged selection.
+  Full downloads also protect their official tiles.
   The Explorer recognizes official tile downloads, their partial files and
   validators, and merged files named for Explorer scenes. The tile index,
   unrelated files and symbolic links are kept.
@@ -129,11 +132,62 @@ A later import may need to download these files again.
   separate project or an older server uses the same cache, stop its downloads
   and keep any source data needed for offline rebuilding before cleanup.
 
+## On-demand data source
+
+The Explorer reads the [Taylor Geospatial conversion on Source
+Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1). This
+September 2025 release combines sources and may differ from later official
+files. Retain both attributions and license notices. Install the versions of
+PyArrow and Shapely pinned in `requirements.txt` when upgrading. Hong Kong,
+the CLI and full downloads do not import those libraries at startup.
+
+- Review fetches the GeoParquet trailer and footer per 5° tile. WGS84 bounding
+  box statistics select row groups. Adjacent groups share a request, up to
+  8 MiB per range. Review rejects indexes over 8 MiB per tile or selections
+  over 256 MiB of compressed building data. Choose a smaller area if needed.
+- Preparation requires matching HTTP 206 ranges, file size and strong ETag.
+  An unavailable index, stale file or incompatible response stops the import.
+  To change providers, select **Full download**, review and confirm again.
+  The CLI and API clients omitting `access` retain the official path.
+- The server filters individual bounding boxes inclusively, preserves entire
+  footprints and projects WKB coordinates from longitude/latitude to EPSG:3857.
+  Both modes use the same local ENU transform, height fallback, triangulation
+  and scene publisher. Repeated source IDs can identify different buildings,
+  so the hosted path includes a footprint hash when removing duplicates.
+- Scene metadata records the hosted dataset, tile versions, row groups,
+  transfer sizes and SHA-256 of the merged GeoJSON. Completed scenes open
+  offline. New on-demand areas read their own indexes and blocks. Only full
+  downloads keep reusable source tiles in `gba-cache/`.
+
+### Shenzhen validation
+
+Select latitude `22.543`, longitude `114.054`, radius `5000` m in both modes.
+Include ODbL footprints in the official reference. This 10 × 10 km Futian
+selection used `e110_n25_e115_n20` with hosted ETag
+`"eb4a33677c69a3d3dbce2606665b564c-70"`. The measured bytes below count
+response bodies only. The official comparison uses the three cached file
+sizes before any local reuse.
+
+| Metric | On demand | Full download |
+| --- | ---: | ---: |
+| Source data | 698,896 B index + 10,835,154 B in 3 ranges | 4,442,621,932 B |
+| Matching footprints with heights | 28,721 | 28,721 |
+| Buildings after geometry checks | 28,521 | 28,521 |
+| Scene tiles (2 km) | 36 | 36 |
+
+The two index requests and seven groups in three data requests total
+11.00 MiB, 99.74% below the full file sizes for this selection. To compare
+the two `source_geojson` files, pair footprints by EPSG:3857 bounds rounded
+to a millimetre and check that all keys are unique. All 28,721 pairs had
+matching rings within 1 mm and equal heights and variances. For 21,514
+footprints the hosted data uses `3dglobfp` with ID `0` where the official
+files use `clsm`. With identical import settings the tile coverage records
+also matched. Results in other areas depend on source version and density.
+
 ## Official Data Source
 
-OpenAirTwin downloads GBA data directly from the official distribution. It does
-not use the separate Global Building Atlas Tile Explorer at runtime, does not
-embed it, and does not depend on its manifest or GitHub Pages deployment.
+The CLI and **Full download** use the official dataset distribution.
+Neither mode requires the separate Global Building Atlas Tile Explorer.
 
 | Data | Official location | Format | License |
 | --- | --- | --- | --- |

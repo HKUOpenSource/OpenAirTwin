@@ -1,6 +1,6 @@
 import {expect, test} from "@playwright/test";
 
-async function openExplorer(page) {
+async function openExplorer(page, {offline = false} = {}) {
   const calls = [];
   const state = {
     version: "local",
@@ -54,9 +54,15 @@ async function openExplorer(page) {
       return route.fulfill({json: {...state, token: null}});
     }
     if (action === "estimate") {
+      const {access} = request.postDataJSON();
+      if (offline && access === "on_demand") {
+        return route.fulfill({status: 400, json: {error: "Review again or choose Full download."}});
+      }
       return route.fulfill({json: {
+        access, index_bytes: access === "on_demand" ? 262144 : 0,
         token: "estimate", key: "city", ready: false, bounds: [2.34, 48.85, 2.36, 48.87],
-        tiles: ["e000_n50_e005_n45"], cached: 1, files: 3, bytes: 1048576,
+        tiles: ["e000_n50_e005_n45"], bytes: 1048576,
+        ...(access === "on_demand" ? {cached: 0, files: 1} : {cached: 1, files: 3}),
         unknown: 0, enough: true, free: 8 * 1024 ** 3,
       }});
     }
@@ -87,12 +93,16 @@ test("global search, explicit review, resume and cancellation preserve the HK ma
   await page.getByRole("button", {name: "Find worldwide"}).click();
   await expect(page.getByLabel("Latitude", {exact: true})).toHaveValue("48.860000");
   expect(calls).toEqual([]);
+  await expect(page.getByRole("radio", {name: "On demand"})).toBeChecked();
+  await expect(page.getByText("Include ODbL footprints")).toHaveCount(0);
   await page.getByRole("button", {name: "Review area"}).click();
   await expect(page.getByText("1.0 MiB to download")).toBeVisible();
   expect(calls).toEqual([["estimate", {
-    lat: 48.86, lon: 2.35, radius_m: 1000, label: "Paris", include_odbl: true,
+    lat: 48.86, lon: 2.35, radius_m: 1000, label: "Paris", access: "on_demand",
   }]]);
-  await page.getByRole("button", {name: "Download and prepare"}).click();
+  await expect(page.getByText("256.0 KiB")).toBeVisible();
+  await expect(page.getByRole("link", {name: /Taylor Geospatial/})).toBeVisible();
+  await page.getByRole("button", {name: "Prepare scene"}).click();
   await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
   await expect(page.getByText("Reading heights")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -102,6 +112,27 @@ test("global search, explicit review, resume and cancellation preserve the HK ma
   expect(calls.slice(1)).toEqual([["prepare", {token: "estimate"}], ["cancel", {id: "abc"}]]);
   await page.getByRole("button", {name: "Close explorer"}).click();
   await expect(page.getByTestId("entry-sidebar")).toBeVisible();
+});
+
+test("an unavailable range needs a manual switch, a new review and confirmation", async ({page}) => {
+  const calls = await openExplorer(page, {offline: true});
+  await page.getByLabel("Latitude", {exact: true}).fill("48.86");
+  await page.getByLabel("Longitude", {exact: true}).fill("2.35");
+  const review = page.getByRole("button", {name: "Review area"});
+  await review.click();
+  await expect(page.getByText("Review again or choose Full download.")).toBeVisible();
+  await page.getByRole("radio", {name: "Full download"}).click();
+  await page.getByText("Include ODbL footprints").click();
+  expect(calls).toHaveLength(1);
+  await review.click();
+  await expect(page.getByText("1 of 3")).toBeVisible();
+  await expect(page.getByRole("link", {name: /ODbL/})).toHaveCount(0);
+  expect(calls[1]).toEqual(["estimate", {
+    lat: 48.86, lon: 2.35, radius_m: 1000, label: "", access: "full", include_odbl: false,
+  }]);
+  await page.getByRole("button", {name: "Download and prepare"}).click();
+  await expect(page.getByRole("progressbar")).toBeVisible();
+  expect(calls.slice(2)).toEqual([["prepare", {token: "estimate"}]]);
 });
 
 test("rectangle uses ordered WGS84 corners and edits invalidate an estimate", async ({page}) => {
@@ -114,7 +145,7 @@ test("rectangle uses ordered WGS84 corners and edits invalidate an estimate", as
   await expect(page.getByRole("button", {name: "Review area"})).toBeDisabled();
   await map.click({position: {x: 460, y: 350}});
   await page.getByRole("button", {name: "Review area"}).click();
-  await expect(page.getByRole("button", {name: "Download and prepare"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Prepare scene"})).toBeVisible();
   const [west, south, east, north] = calls[0][1].bbox;
   expect(west).toBeLessThan(2.35);
   expect(east).toBeGreaterThan(2.35);
@@ -144,7 +175,7 @@ test("compact explorer keeps scene selection separate and actions visible on nar
   await dialog.getByLabel("Longitude", {exact: true}).fill("2.35");
   await review.click();
   await expect(dialog.getByRole("link", {name: "GlobalBuildingAtlas"})).toBeVisible();
-  await expect(dialog.getByRole("button", {name: "Download and prepare"})).toBeInViewport({ratio: 1});
+  await expect(dialog.getByRole("button", {name: "Prepare scene"})).toBeInViewport({ratio: 1});
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(calls.map(([action]) => action)).toEqual(["estimate"]);
 });

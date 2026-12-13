@@ -37,6 +37,7 @@ import {
   sceneName,
   explorer,
   search,
+  type Access,
   type Bounds,
   type Estimate,
   type Job,
@@ -78,6 +79,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
   const [rectangle, setRectangle] = useState(false);
   const [first, setFirst] = useState<Point | null>(null);
   const [box, setBox] = useState<Bounds | null>(null);
+  const [access, setAccess] = useState<Access>("on_demand");
   const [odbl, setOdbl] = useState(true);
   const [review, setReview] = useState<Estimate | null>(null);
   const [focus, setFocus] = useState<{ point: Point; zoom: number } | null>(
@@ -276,11 +278,17 @@ export default function SceneExplorer({ open, close, report }: Props) {
     void run("Checking sources…", async () => {
       const estimate = await explorer<Estimate>("/estimate", {
         label,
-        include_odbl: odbl,
+        access,
+        ...(access === "full" ? { include_odbl: odbl } : {}),
         ...(rectangle
           ? { bbox: box }
           : { lat: Number(lat), lon: Number(lon), radius_m: metres }),
       });
+      if (estimate.access !== access) {
+        throw new Error(
+          "Server does not support this selection. Update it and review again.",
+        );
+      }
       setReview(estimate);
       if (point)
         locate(
@@ -455,9 +463,11 @@ export default function SceneExplorer({ open, close, report }: Props) {
           ) : (
             <Button
               label={
-                review.files === review.cached
-                  ? "Prepare from cache"
-                  : "Download and prepare"
+                review.access === "on_demand"
+                  ? "Prepare scene"
+                  : review.files === review.cached
+                    ? "Prepare from cache"
+                    : "Download and prepare"
               }
               isLoading={disabled}
               variant="primary"
@@ -592,7 +602,11 @@ export default function SceneExplorer({ open, close, report }: Props) {
               <Text color="secondary">Loading scenes…</Text>
             )
           ) : review ? (
-            <ReviewSummary review={review} odbl={odbl} label={sceneLabel} />
+            <ReviewSummary
+              review={review}
+              odbl={review.access === "on_demand" || odbl}
+              label={sceneLabel}
+            />
           ) : (
             <>
               <section className="oat-world-group" aria-label="Place">
@@ -758,16 +772,40 @@ export default function SceneExplorer({ open, close, report }: Props) {
                     setLabel(v.slice(0, 80));
                   }}
                 />
-                <CheckboxInput
-                  label="Include ODbL footprints"
-                  size="md"
-                  value={odbl}
-                  isDisabled={disabled}
-                  onChange={(v) => {
-                    invalidate();
-                    setOdbl(v);
-                  }}
-                />
+                <div className="oat-world-access">
+                  <Text type="label">Data access</Text>
+                  <SegmentedControl
+                    label="Data access"
+                    value={access}
+                    layout="fill"
+                    size="md"
+                    isDisabled={disabled}
+                    onChange={(next) => {
+                      invalidate();
+                      setAccess(next === "full" ? "full" : "on_demand");
+                    }}
+                  >
+                    <SegmentedControlItem value="on_demand" label="On demand" />
+                    <SegmentedControlItem value="full" label="Full download" />
+                  </SegmentedControl>
+                  <div className="oat-world-terms">
+                    {access === "on_demand"
+                      ? "Selected area via Source Cooperative · includes ODbL"
+                      : "Official tiles · may require several GB"}
+                  </div>
+                </div>
+                {access === "full" ? (
+                  <CheckboxInput
+                    label="Include ODbL footprints"
+                    size="md"
+                    value={odbl}
+                    isDisabled={disabled}
+                    onChange={(v) => {
+                      invalidate();
+                      setOdbl(v);
+                    }}
+                  />
+                ) : null}
               </section>
             </>
           )}

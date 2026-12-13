@@ -111,12 +111,18 @@ the [Hugging Face GBA.ODbLPolygon page](https://huggingface.co/datasets/zhu-xlab
 when Part I is included (the default), and the applicable license notice with any scene,
 screenshot, publication, or derivative.
 
-OpenAirTwin downloads GBA files directly from the official Hugging Face
-distribution at the user's request. Downloads are cached locally under
-`generated/` and are not redistributed by the repository. Generated scenes are
-derivatives of the source data, not Apache-2.0 assets. Users are responsible
-for the terms that apply to their selection, including ODbL obligations from
-the default Part I merge; use `--no-odbl` to omit Part I.
+The CLI and **Full download** use the official Hugging Face distribution.
+Use `--no-odbl` or clear **Include ODbL footprints** to omit Part I.
+**On demand** reads [Taylor Geospatial’s GlobalBuildingAtlas LoD1 conversion
+on Source Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1).
+Cite both this hosted version and the original dataset above. The conversion
+combines sources. OpenAirTwin retains both license notices and always treats
+this selection as including ODbL footprints. Review the original terms and
+the hosted dataset before sharing results.
+
+Downloads and generated derivatives stay under the local generated directory.
+The repository does not redistribute them. The application license covers
+the software only.
 
 The separate Global Building Atlas Tile Explorer is an optional human-facing
 reference tool. OpenAirTwin does not embed it, call it at runtime, depend on its
