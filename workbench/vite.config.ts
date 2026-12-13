@@ -256,7 +256,7 @@ export default defineConfig({
     cssMinify: true,
     modulePreload: { polyfill: false },
     chunkSizeWarningLimit: 900,
-    rollupOptions: {
+    rolldownOptions: {
       preserveEntrySignatures: "allow-extension",
       input: rollupInputs,
       output: {
