@@ -2,7 +2,13 @@ export type Point = [lat: number, lon: number];
 export type Bounds = [west: number, south: number, east: number, north: number];
 export type Access = "on_demand" | "full";
 interface GeometryQuality {
+  version: 1 | 2;
   refined: boolean;
+  covered_solids?: number;
+  aligned_pairs?: number;
+  snapped_corners?: number;
+  resolved_overlaps?: number;
+  overlap_area_m2?: number;
   adjusted: number;
   squared: number;
   vertices_removed: number;

@@ -28,7 +28,9 @@ function sceneDetails(scene: Scene) {
   const tiles = String(scene.tiles) + (scene.tiles === 1 ? " tile" : " tiles");
   const mode = scene.lod1_quality
     ? scene.lod1_quality.refined
-      ? "Refined"
+      ? scene.lod1_quality.version === 1
+        ? "Refined v1"
+        : "Refined"
       : "Original"
     : null;
   return [mode, buildings && buildings + " buildings", scene.tiles && tiles]

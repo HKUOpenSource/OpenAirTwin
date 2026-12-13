@@ -9,6 +9,8 @@ async function openExplorer(page, {offline = false, reuse = false, jobError} = {
       {key: "home", label: "Hong Kong", provider: "open3dhk"},
       {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, repaired: 5, skipped: 2,
         lod1_quality: {
+          version: 2, covered_solids: 3, aligned_pairs: 2, snapped_corners: 1,
+          resolved_overlaps: 7, overlap_area_m2: 42.56,
           refined: true, adjusted: 42, squared: 32, vertices_removed: 17, merged: 1, duplicates: 0,
           max_shift_m: 0.082, max_area_fraction: 0.0031, overlaps: 15, contained: 3,
           shared_walls: 10, solids: 1001, courtyards: 3, low: 0, clamped: 3, fallback: 1, thin_roofs: 100,
@@ -279,9 +281,15 @@ test("library search, sorting, details and rename preserve the active scene", as
   await page.getByRole("button", {name:"Manage Paris"}).click();
   await page.getByText("Scene details", {exact:true}).click();
   await expect(page.getByText("Repaired footprints")).toBeVisible();
-  await expect(page.getByText("Retained overlaps")).toBeVisible();
+  await expect(page.getByText("Remaining overlaps")).toBeVisible();
+  await expect(page.getByText("Resolved overlaps")).toBeVisible();
+  await expect(page.getByText("42.56 m²")).toBeVisible();
+  await expect(page.getByText("Covered solids removed")).toBeHidden();
   await expect(page.getByText("Max. boundary shift")).toBeHidden();
   await page.getByText("View metrics").click();
+  await expect(page.getByText("Covered solids removed")).toBeVisible();
+  await expect(page.getByText("Walls aligned")).toBeVisible();
+  await expect(page.getByText("Corners snapped")).toBeVisible();
   await expect(page.getByText("8.2 cm")).toBeVisible();
   await expect(page.getByText("0.31%")).toBeVisible();
   await expect(page.getByText("Skipped footprints")).toBeVisible();

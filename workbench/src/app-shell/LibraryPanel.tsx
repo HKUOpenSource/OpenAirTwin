@@ -282,8 +282,27 @@ function GeometryReport({
         <dd>{q.refined ? "Refined" : "Original"}</dd>
         <dt>Verified solids</dt>
         <dd>{q.solids.toLocaleString()}</dd>
-        <dt>Retained overlaps</dt>
+        {q.refined && q.resolved_overlaps != null ? (
+          <>
+            <dt>Resolved overlaps</dt>
+            <dd>{q.resolved_overlaps.toLocaleString()}</dd>
+          </>
+        ) : null}
+        <dt>Remaining overlaps</dt>
         <dd>{q.overlaps.toLocaleString()}</dd>
+        {q.overlap_area_m2 != null ? (
+          <>
+            <dt>Overlap area</dt>
+            <dd>
+              {q.overlap_area_m2 > 0 && q.overlap_area_m2 < 0.01
+                ? "< 0.01"
+                : q.overlap_area_m2.toLocaleString(undefined, {
+                    maximumFractionDigits: 2,
+                  })}{" "}
+              m²
+            </dd>
+          </>
+        ) : null}
       </dl>
       <details className="oat-world-quality">
         <summary>View metrics</summary>
@@ -300,7 +319,17 @@ function GeometryReport({
               <dd>{q.duplicates.toLocaleString()}</dd>
               <dt>Pairs merged</dt>
               <dd>{q.merged.toLocaleString()}</dd>
-              {q.adjusted > 0 ? (
+              {q.covered_solids != null ? (
+                <>
+                  <dt>Covered solids removed</dt>
+                  <dd>{q.covered_solids.toLocaleString()}</dd>
+                  <dt>Walls aligned</dt>
+                  <dd>{q.aligned_pairs?.toLocaleString()}</dd>
+                  <dt>Corners snapped</dt>
+                  <dd>{q.snapped_corners?.toLocaleString()}</dd>
+                </>
+              ) : null}
+              {q.max_shift_m > 0 || q.adjusted > 0 ? (
                 <>
                   <dt>Max. boundary shift</dt>
                   <dd>{(q.max_shift_m * 100).toFixed(1)} cm</dd>

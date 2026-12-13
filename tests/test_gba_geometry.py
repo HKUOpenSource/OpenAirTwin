@@ -15,10 +15,11 @@ from backend.scene.selection_grid import SelectionGrid
 from backend.scene.xml_catalog import load_scene_manifest
 
 
-def build(root, geometries, *, selection=None, **kwargs):
+def build(root, geometries, *, selection=None, heights=None, **kwargs):
     src = root.parent / "source.geojson"
     src.write_text(json.dumps({"type": "FeatureCollection", "features": [
-        {"type": "Feature", "properties": {"height": 10}, "geometry": shape} for shape in geometries
+        {"type": "Feature", "properties": {"height": heights[i] if heights else 10}, "geometry": shape}
+        for i, shape in enumerate(geometries)
     ]}))
     gba = None
     if selection:
@@ -220,7 +221,19 @@ def test_refinement_cannot_change_tile_membership_at_high_latitude(tmp_path):
     assert load_scene_metadata(single)["lod1_quality"]["adjusted"] == 1
 
 
-def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path):
+def test_overlaps_cannot_remove_or_reassign_a_cross_tile_prism(tmp_path):
+    root = tmp_path / "tiles"
+    result = build(root, [
+        polygon(rectangle(-20, 20, 20, 40)), polygon(rectangle(4, 22, 8, 28)),
+        polygon(rectangle(-20, 50, 0.04, 60)), polygon(rectangle(0, 50, 20, 60)),
+    ], selection=GbaSelection.from_center_radius_m(0, 0, 1000), heights=[20, 10, 8, 15])
+    q = load_scene_metadata(root)["lod1_quality"]
+    assert result.building_count == 4 and q["overlaps"] == 2 and not q["resolved_overlaps"]
+    assert sorted(t["building_count"] for t in load_scene_coverage(root)["tiles"]) == [0, 0, 2, 4]
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path, overlap):
     import os
     import time
 
@@ -235,9 +248,19 @@ def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path):
     lengths = []
     for refine in (False, True):
         root = tmp_path / str(refine)
-        result = build(root, [polygon(outline)], refine=refine,
+        shapes, heights = [polygon(outline)], [10]
+        if overlap:
+            shapes = [polygon(rectangle(0, -20, 12, 20)), polygon(rectangle(1, 1, 6, 4)),
+                      polygon(rectangle(32, -5, 52, 5)), polygon(rectangle(51.96, -5, 59, 5))]
+            heights = [10, 5, 7, 15]
+        result = build(root, shapes, heights=heights, refine=refine,
                        selection=GbaSelection.from_center_radius_m(0, 0, 60))
-        assert load_scene_metadata(root)["lod1_quality"]["adjusted"] == int(refine)
+        q = load_scene_metadata(root)["lod1_quality"]
+        if overlap:
+            assert q["covered_solids"] == q["aligned_pairs"] == int(refine)
+            assert receivers(root, result.default_tile_ids, [(3, 2), (51.98, 0), (52, 6)]) == [False, False, True]
+        else:
+            assert q["adjusted"] == int(refine)
         ids = result.default_tile_ids
         assert receivers(root, ids, [(-6, -7), (-6, 7), (4, 0), (20, 0)]) == [True, True, False, True]
         runtime = RTRuntime(3.5e9, TileSceneXmlBuilder(root, tmp_path / f"xml-{refine}"))
@@ -248,6 +271,11 @@ def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path):
         assert runtime.status_dict()["status"] == "ready"
         solver = dict(max_depth=1, samples_per_src=2048, max_num_paths_per_src=16,
                       specular_reflection=True, refraction=False)
+        if overlap:
+            for z, expected in [(4, 0), (18, 1)]:
+                response = solve_link(runtime, {"tx": {"position": [51.98, -10, z]},
+                                                "rx": {"position": [51.98, 10, z]}, "solver": solver})
+                assert response["summary"]["los_paths"] == expected
         for rx, los in [([20, 0, 4], 0), ([-6, 7, 4], 1)]:
             response = solve_link(runtime, {"tx": {"position": [-6, -7, 4]},
                                             "rx": {"position": rx}, "solver": solver})

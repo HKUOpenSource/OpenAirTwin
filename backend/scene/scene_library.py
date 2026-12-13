@@ -65,16 +65,19 @@ def _coordinates(value, length):
 def _lod1_quality(meta):
     """Expose only the supported summary, never per-feature reports in list responses."""
     report = meta.get("lod1_quality")
-    if not isinstance(report, dict) or report.get("version") != 1 or type(report.get("refined")) is not bool:
+    if not isinstance(report, dict) or report.get("version") not in (1, 2) or type(report.get("refined")) is not bool:
         return None
     counts = ("solids", "adjusted", "squared", "duplicates", "merged", "overlaps", "contained",
               "shared_walls", "low", "fallback", "clamped", "thin_roofs", "courtyards", "vertices_removed")
+    limits = ("max_shift_m", "max_area_fraction")
+    if report["version"] == 2:
+        counts += ("resolved_overlaps", "covered_solids", "aligned_pairs", "snapped_corners")
+        limits += ("overlap_area_m2",)
     if any(type(report.get(k)) is not int or report[k] < 0 for k in counts):
         return None
-    limits = ("max_shift_m", "max_area_fraction")
     if any(type(report.get(k)) not in (int, float) or not 0 <= report[k] < math.inf for k in limits):
         return None
-    return {key: report[key] for key in ("refined", *counts, *limits)}
+    return {key: report[key] for key in ("version", "refined", *counts, *limits)}
 
 
 def _metadata(root: Path, *, strict=False):

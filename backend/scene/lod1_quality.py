@@ -5,12 +5,17 @@ Only imported while building an Atlas scene. Source references are one-based
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
 import shapely
 from shapely.errors import GEOSException
+
+from backend.scene.lod1_overlap import (
+    AREA_EPSILON, SNAP_M, compatible, corner_candidates, covers,
+    shared_corner, shared_wall, union_area, wall_candidates,
+)
 
 MAX_SHIFT = 0.15
 MAX_AREA_FRACTION = 0.005
@@ -35,6 +40,8 @@ class Building:
     lengths: list
     repaired: bool
     height_kind: str
+    source: shapely.Polygon
+    source_id: str | int | None
 
 
 def _turn(a, b, c):
@@ -164,6 +171,26 @@ def check_solid(vertices, faces, area, holes):
     return int(np.count_nonzero(_quality(triangles[roof, :, :2]) < SLIVER))
 
 
+def _trial_pair(pair, candidates, rebuild):
+    """Rebuild on copies, leaving both original meshes intact on rejection."""
+    trials = []
+    for item, candidate in zip(pair, candidates, strict=True):
+        trial = replace(item)
+        if not rebuild(trial, candidate):
+            return None
+        # A new junction near a corner can introduce needle triangles in
+        # either roof even if both plan views look correct.
+        before = check_solid(*item.solids[0], item.shape.area, 0)
+        try:
+            after = check_solid(*trial.solids[0], trial.shape.area, 0)
+        except ValueError:
+            return None
+        if after > before:
+            return None
+        trials.append(trial)
+    return trials
+
+
 class AtlasQuality:
     def __init__(self, refine):
         self.buildings = []
@@ -171,13 +198,15 @@ class AtlasQuality:
         self.examples = []
         self.height_examples = []
         self.summary = dict(
-            version=1, refined=refine, adjusted=0, squared=0, vertices_removed=0,
+            version=2, covered_solids=0, aligned_pairs=0, snapped_corners=0,
+            resolved_overlaps=0, overlap_area_m2=0.0,
+            refined=refine, adjusted=0, squared=0, vertices_removed=0,
             duplicates=0, merged=0, overlaps=0, contained=0, shared_walls=0,
             low=0, fallback=0, clamped=0, solids=0, courtyards=0, thin_roofs=0,
             max_shift_m=0.0, max_area_fraction=0.0,
         )
 
-    def add(self, ref, cells, parts, solids, height, raw_height, repaired):
+    def add(self, ref, cells, parts, solids, height, raw_height, repaired, source, source_id):
         polygons = [shapely.Polygon(p[0], p[1:]) for p in parts]
         shape = polygons[0] if len(parts) == 1 else shapely.MultiPolygon(polygons)
         try:
@@ -191,13 +220,15 @@ class AtlasQuality:
         else:
             kind = "source"
         lengths = [[len(r) for r in rings] for rings in parts]
-        self.buildings.append(Building(ref, cells, height, shape, solids, lengths, repaired, kind))
+        original = shapely.Polygon(source[0], source[1:])
+        self.buildings.append(Building(ref, cells, height, shape, solids, lengths, repaired, kind,
+                                       original, source_id))
 
     def _deduplicate(self):
         seen = {}
         kept = []
         for item in self.buildings:
-            key = (item.cells, item.height, item.shape.normalize().wkb)
+            key = (item.cells, item.height, item.shape.normalize().wkb, item.source.normalize().wkb)
             if item.height_kind == "source" and key in seen:
                 self.summary["duplicates"] += 1
                 self.changes.append(dict(action="duplicate", source=item.ref, kept=seen[key]))
@@ -227,12 +258,6 @@ class AtlasQuality:
             return
 
     def _merge(self, a, b, overlap, rebuild):
-        if (overlap > min(a.shape.area, b.shape.area) * MAX_OVERLAP_FRACTION
-                or a.cells != b.cells or a.height != b.height or a.height_kind != "source"
-                or b.height_kind != "source" or a.repaired or b.repaired
-                or a.shape.geom_type != "Polygon" or b.shape.geom_type != "Polygon"
-                or a.shape.interiors or b.shape.interiors):
-            return False
         union = a.shape.union(b.shape)
         if union.geom_type != "Polygon" or union.interiors:
             return False
@@ -246,55 +271,142 @@ class AtlasQuality:
                                  shift_m=change[0], area_fraction=change[1]))
         return True
 
-    def finish(self, rebuild, progress):
-        refine = self.summary["refined"]
-        if refine:
-            self._deduplicate()
+    def _align(self, low, high, overlap, rebuild, *, corner):
+        """Commit neither participant until both replacement meshes pass."""
+        original = low.shape.union(high.shape)
+        candidates = corner_candidates if corner else wall_candidates
+        for left, right in candidates(low.shape, high.shape):
+            changes = [_checked_change(low.shape, left), _checked_change(high.shape, right)]
+            if not all(changes):
+                continue
+            if corner:
+                if (not shared_corner(left, right) or max(c[0] for c in changes) > SNAP_M
+                        or left.union(right).symmetric_difference(original).area > MAX_AREA_FRACTION * original.area):
+                    continue
+                length = 0.0
+            else:
+                length = shared_wall(left, right)
+                if not length:
+                    continue
+                # A party wall is internal. Protect the occupied exterior too.
+                outline = _checked_change(original, left.union(right))
+                if not outline or outline[0] > 0.002 or outline[1] > 1e-5:
+                    continue
+            trials = _trial_pair((low, high), (left, right), rebuild)
+            if trials:
+                break
+        else:
+            return False
+
+        for old, new in zip((low, high), trials, strict=True):
+            old.shape, old.solids, old.lengths = new.shape, new.solids, new.lengths
+        shift = max(c[0] for c in changes)
+        fraction = max(c[1] for c in changes)
+        self.summary["snapped_corners" if corner else "aligned_pairs"] += 1
+        self.summary["max_shift_m"] = max(self.summary["max_shift_m"], shift)
+        self.summary["max_area_fraction"] = max(self.summary["max_area_fraction"], fraction)
+        self.changes.append(dict(action="corner" if corner else "align", sources=[low.ref, high.ref],
+                                 source_ids=[low.source_id, high.source_id],
+                                 overlap_m2=overlap, shared_length_m=length,
+                                 shift_m=shift, area_fraction=fraction))
+        return True
+
+    def _relationships(self, rebuild, progress):
+        """Inspect the original neighbourhood before modifying either participant."""
         items = self.buildings
         tree = shapely.STRtree([b.shape for b in items])
-        removed = set()
+        degrees = np.zeros(len(items), dtype=np.int64)
+        overlaps, contacts, covered = [], [], {}
+        refine = self.summary["refined"]
         pairs = 0
+
+        def priority(index):
+            b = items[index]
+            return b.shape.area, b.height, b.source.area, -index
+
         for i, item in enumerate(items):
             if i % 250 == 0:
                 progress(i, len(items))
-            if i in removed:
-                continue
             shape = item.shape
-            # The tree keeps the original footprints. The clearance exceeds two
-            # displacement budgets, so independently moved walls cannot meet.
             near = tree.query(shape, predicate="dwithin", distance=CLEARANCE)
+            degrees[i] = len(near) - 1
             pairs += np.count_nonzero(near > i)
             if pairs > MAX_PAIRS:
                 raise ValueError("Too many neighbouring building pairs. Select a smaller area.")
+            # The clearance exceeds two displacement budgets. A covered
+            # building's survivor also stays fixed, even if it becomes isolated.
             if len(near) == 1 and refine and not item.repaired and shape.geom_type == "Polygon":
                 try:
                     self._adjust(item, rebuild)
                 except GEOSException:
-                    pass  # Retain the already validated original.
-            for j in near:
-                if j <= i:
-                    continue
+                    pass
+            for j in sorted(near[near > i].tolist()):
                 other = items[j]
                 intersection = shape.intersection(other.shape)
-                if intersection.area <= 1e-6:
-                    self.summary["shared_walls"] += int(intersection.length > 0.01 and shape.touches(other.shape))
+                area = intersection.area
+                if area <= AREA_EPSILON:
+                    if intersection.length > 0.01 and shape.touches(other.shape):
+                        contacts.append((i, j))
                     continue
-                contained = intersection.area >= min(shape.area, other.shape.area) - 1e-6
-                # Only an isolated pair can be merged without changing a third
-                # building's relationships. Never remove a party wall on touch.
-                if (refine and not contained and intersection.area <= MAX_OVERLAP_M2 and len(near) == 2
-                        and len(tree.query(other.shape, predicate="dwithin", distance=CLEARANCE)) == 2):
-                    try:
-                        if self._merge(item, other, intersection.area, rebuild):
+                overlaps.append((i, j, area))
+                if not refine or not compatible(item, other):
+                    continue
+                inner, outer = sorted((i, j), key=priority)
+                if covers(items[outer], items[inner]):
+                    # Choose the outermost cover directly, including nested
+                    # chains. Both coverage predicates are transitive.
+                    covered[inner] = max(outer, covered.get(inner, outer), key=priority)
+        for index, keeper in sorted(covered.items()):
+            lost, kept = items[index], items[keeper]
+            self.changes.append(dict(action="covered", source=lost.ref, kept=kept.ref,
+                                     source_id=lost.source_id, kept_id=kept.source_id,
+                                     heights_m=[lost.height, kept.height], overlap_m2=lost.shape.area))
+        self.summary["covered_solids"] = len(covered)
+        self.summary["shared_walls"] = sum(a not in covered and b not in covered for a, b in contacts)
+        return degrees, overlaps, set(covered)
+
+    def _resolve(self, degrees, overlaps, removed, rebuild, progress):
+        items = self.buildings
+        for index, (i, j, area) in enumerate(overlaps):
+            if index % 250 == 0:
+                progress(len(items), len(items))
+            if i in removed or j in removed:
+                continue
+            a, b = items[i], items[j]
+            smaller = min(a.shape.area, b.shape.area)
+            contained = area >= smaller - AREA_EPSILON
+            if (self.summary["refined"] and not contained and degrees[i] == degrees[j] == 1
+                    and area <= min(MAX_OVERLAP_M2, MAX_OVERLAP_FRACTION * smaller)
+                    and compatible(a, b) and not a.shape.interiors and not b.shape.interiors):
+                try:
+                    if a.height == b.height:
+                        if a.source.intersection(b.source).area > 0 and self._merge(a, b, area, rebuild):
                             removed.add(j)
                             continue
-                    except GEOSException:
-                        pass
-                self.summary["overlaps"] += 1
-                self.summary["contained"] += int(contained)
-                if len(self.examples) < MAX_EXAMPLES:
-                    self.examples.append(dict(sources=[item.ref, other.ref], area_m2=intersection.area,
-                                              heights_m=[item.height, other.height], contained=contained))
+                    elif a.source.intersects(b.source):
+                        low, high = sorted((a, b), key=lambda item: item.height)
+                        if self._align(low, high, area, rebuild, corner=True):
+                            continue
+                        if self._align(low, high, area, rebuild, corner=False):
+                            self.summary["shared_walls"] += 1
+                            continue
+                except GEOSException:
+                    pass  # Keep and report the original pair.
+            self.summary["overlaps"] += 1
+            self.summary["contained"] += int(contained)
+            if len(self.examples) < MAX_EXAMPLES:
+                self.examples.append(dict(sources=[a.ref, b.ref], area_m2=area,
+                                          heights_m=[a.height, b.height], contained=contained))
+            yield a.shape.intersection(b.shape)
+
+    def finish(self, rebuild, progress):
+        if self.summary["refined"]:
+            self._deduplicate()
+        items = self.buildings
+        degrees, overlaps, removed = self._relationships(rebuild, progress)
+        residual = self._resolve(degrees, overlaps, removed, rebuild, progress)
+        self.summary["overlap_area_m2"] = union_area(residual)
+        self.summary["resolved_overlaps"] = len(overlaps) - self.summary["overlaps"]
 
         for i, item in enumerate(items):
             if i in removed:

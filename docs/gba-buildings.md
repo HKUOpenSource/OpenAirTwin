@@ -61,8 +61,11 @@ replace LoD3 facade, roof, or terrain detail.
 The library lives under `OAT_GENERATED_ROOT` (normally `generated/`). New
 scenes are published under `world-scenes/` only after validation. Identical
 areas, access modes, ODbL choices and refinement settings reuse the prepared
-scene regardless of its label. Switching only the refinement setting creates a
-second scene. If the first scene's complete merged GeoJSON is still cached,
+scene regardless of its label. A new refinement version or a change to the
+refinement setting creates a second scene. Existing **Refined v1** scenes
+stay available. Review the same area with **Refine footprints** enabled
+to create a version with overlap repair. If the first scene's complete
+merged GeoJSON is still cached,
 **Prepare from cache** verifies its SHA-256 and gives the second scene its
 own copy. A failed verification stops preparation. Missing inputs require a
 new download estimate. No saved scene is rebuilt on open.
@@ -405,8 +408,9 @@ basemap is visible or hidden. Keep receiver grids within the loaded area.
 
 Open **My scenes → Manage → Scene details → Geometry quality**. Expand
 **View metrics** to check adjustments, height handling and unresolved
-geometry. Older scenes have no report. The GBA command-line importer
-also enables refinement by default. Pass `--no-refine` to retain the
+geometry. Scenes created before quality reporting have no report.
+The GBA command-line importer also enables refinement by default.
+Pass `--no-refine` to retain the
 existing projection, repair and extrusion pipeline with quality checks.
 
 - Refinement runs in local ENU metres at mesh precision. Isolated shallow
@@ -417,16 +421,31 @@ existing projection, repair and extrusion pipeline with quality checks.
   to a rotated rectangle. The candidate must preserve tile membership,
   topology and courtyards. Both boundaries must lie within 15 cm of each
   other and their symmetric difference must cover at most 0.5% of the
-  original area. Adjustments skip repaired footprints and buildings within
-  31 cm of a neighbour.
+  original area. Independent straightening skips repaired footprints and
+  buildings within 31 cm of a neighbour.
 - Exact duplicate footprints with the same reliable height and tile set
-  share a single solid. An isolated pair may be united only at equal source
-  heights with identical tile membership, no holes or prior repairs, and an
-  overlap of at most 1 m² and 1% of the smaller footprint. Float rounding of
-  the union must stay within 2 mm and 0.001% symmetric difference.
-  Touching buildings retain their shared walls. Other overlaps, including
-  containment and possible tower/podium arrangements, stay in the model.
-  Counts refer to pairs. Overlapping solids may still affect ray paths.
+  share a single solid. A second pass removes an inner solid only if it is
+  no taller than the outer solid, is fully covered in both source and mesh
+  coordinates and has no interior rings. Both require reliable heights,
+  identical tile membership and unrepaired geometry. Courtyard holes in
+  the outer polygon count as open space. A taller tower stays in place.
+- A partial overlap can be repaired when it covers at most 1 m² and 1%
+  of the smaller footprint. Both buildings must meet the height, tile and
+  geometry checks, have no holes and have no third neighbour within 31 cm.
+  Equal-height pairs can be united. At different heights a corner can move
+  up to 5 cm for an intrusion spanning at most 20 cm. Otherwise the lower
+  prism can be cut back to the taller one. Both walls must have exactly
+  matching float32 vertices along the seam. A shared wall or union must
+  preserve the exterior within 2 mm and 0.001% symmetric difference.
+  Both members of a new wall or corner must pass the individual 15 cm and
+  0.5% limits, preserve tile membership and introduce no additional roof
+  triangles below 5°. Otherwise both original solids are retained.
+- Existing wall contacts remain separate. Residual overlaps can affect
+  ray paths. **Resolved overlaps** includes equal-height unions and counts
+  pairs after exact deduplication. A removed solid can resolve several
+  pairs. **Overlap area** measures the union of the remaining footprint
+  intersections larger than 0.000001 m² in local ENU, counting multiple
+  coverage once. It measures plan area, independent of building height.
 - For convex roofs with a triangle angle under 5°, the importer compares
   the fan with constrained Delaunay triangulation and prefers fewer thin
   triangles, then the larger minimum angle. Every new GBA solid must pass
@@ -436,14 +455,16 @@ existing projection, repair and extrusion pipeline with quality checks.
   selection.
 
 The summary lives in `scene_metadata.json` under `lod1_quality`. The
-companion `lod1_quality.json` records each adjustment, duplicate and
-union, plus up to 100 examples each of retained overlaps and height flags.
+companion `lod1_quality.json` records each adjustment, duplicate, union,
+covered solid, wall alignment and snapped corner. New overlap repairs
+include source IDs where available. The report also includes up to 100
+examples each of retained overlaps and height flags.
 Source pairs are one-based feature and polygon positions in the saved
 merged GeoJSON. A low height is under 1 m after extrusion, so it can also
 be clamped. Refinement leaves the existing height policy in place. The
 reported maximum shift is the discrete boundary Hausdorff distance for
-individual adjustments. Union metrics compare the rounded result with
-the exact union. Each scene's PLY meshes, receiver index and rendering
+individual adjustments, including seam repairs. Union metrics compare the
+rounded result with the exact union. Each scene's PLY meshes, receiver index and rendering
 share the same geometry. Recompute simulations after changing modes.
 
 ### LoD1 display

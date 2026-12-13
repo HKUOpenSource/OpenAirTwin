@@ -21,9 +21,9 @@ def rect(x, y=0, w=20, h=10):
 def generate(root, footprints, refine=True):
     src = root.parent / "blocks.geojson"
     features = [
-        dict(type="Feature", properties=dict(height=height), geometry=dict(
+        dict(type="Feature", properties=dict(height=height, id=f"id-{i}"), geometry=dict(
             type="Polygon", coordinates=[ring + [ring[0]] for ring in rings]))
-        for height, *rings in footprints
+        for i, (height, *rings) in enumerate(footprints, 1)
     ]
     src.write_text(json.dumps(dict(type="FeatureCollection", features=features)))
     result = import_geojson_buildings(GeoJsonBuildOptions(
@@ -83,11 +83,12 @@ def test_neighbours_heights_and_source_references(tmp_path):
     ]
     report = generate(tmp_path / "scene", footprints)
     q = report["summary"]
-    assert q["duplicates"] == q["merged"] == q["shared_walls"] == 1
-    assert q["overlaps"] == 5 and q["contained"] == 2 and q["solids"] == len(footprints)-2
+    assert q["duplicates"] == q["merged"] == q["covered_solids"] == q["aligned_pairs"] == 1
+    assert q["shared_walls"] == 2 and q["resolved_overlaps"] == 3
+    assert q["overlaps"] == 3 and q["contained"] == 1 and q["solids"] == len(footprints)-3
     assert report["changes"][0] == dict(action="duplicate", source=[2, 1], kept=[1, 1])
-    assert report["changes"][1]["action"] == "union"
-    assert len(report["overlap_examples"]) == 5
+    assert [c["action"] for c in report["changes"][1:]] == ["covered", "union", "align"]
+    assert len(report["overlap_examples"]) == 3
     assert report["overlap_examples"][0]["heights_m"] == [10, 90]
     original = generate(tmp_path / "original", footprints, refine=False)
     assert not original["changes"] and original["summary"]["overlaps"] == 7
@@ -105,6 +106,7 @@ def test_unreliable_heights_cannot_cause_merges(tmp_path):
     q = report["summary"]
     assert q["low"] == 1 and q["fallback"] == q["clamped"] == q["overlaps"] == 2
     assert not q["duplicates"] and not q["merged"] and len(report["height_examples"]) == 5
+    assert not q["covered_solids"] and not q["aligned_pairs"]
 
 
 def test_nearby_footprints_are_not_straightened(tmp_path):
@@ -127,3 +129,112 @@ def test_prefer_better_roof_and_reject_open_or_inverted_surfaces():
             check_solid(vertices, bad, 200, 0)
     with pytest.raises(ValueError, match="volume"):
         check_solid(vertices, faces, 210, 0)
+
+
+def indexed(root):
+    with np.load(next(root.rglob("*.npz"))) as data:
+        pts, offsets = data["points"], data["offsets"]
+        return [shapely.Polygon(pts[start:end]) for start, end in zip(offsets, offsets[1:])]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_nested_solids_resolve_to_final_survivor_and_count_area_once(tmp_path, reverse):
+    footprints = [(10, rect(0)), (10, rect(2, 1, 10, 8)), (6, rect(4, 2, 3, 4))]
+    if reverse:
+        footprints.reverse()
+    old = tmp_path / "original"
+    original = generate(old, footprints, refine=False)
+    q = original["summary"]
+    assert q["overlaps"] == 3 and q["resolved_overlaps"] == 0
+    assert q["overlap_area_m2"] == pytest.approx(indexed(old)[1].area)
+    root = tmp_path / "refined"
+    report = generate(root, footprints)
+    q = report["summary"]
+    assert q["covered_solids"] == 2 and q["solids"] == 1
+    assert q["resolved_overlaps"] == 3 and not q["overlaps"] and not q["overlap_area_m2"]
+    assert all(c["kept_id"] == ("id-3" if reverse else "id-1") for c in report["changes"])
+    assert shapely.union_all(indexed(old)).equals(indexed(root)[0])
+
+
+def test_courtyard_tower_and_partial_protrusion_are_not_suppressed(tmp_path):
+    report = generate(tmp_path / "scene", [
+        (30, rect(0), rect(5, 2, 10, 6)), (9, rect(6, 3, 2, 2)),  # inside a courtyard
+        (5, rect(14, 3, 2, 2)), (11, rect(1, 1, 2, 2)),           # crosses hole, fully covered
+        (40, rect(60)), (55, rect(65, 2, 2, 2)),                 # exposed tower
+        (25, rect(100)), (5, rect(119, 3, 1.01, 2)),              # protruding
+    ])
+    q = report["summary"]
+    assert q["covered_solids"] == 1 and q["courtyards"] == 1 and q["overlaps"] == 3
+    assert report["changes"][0]["source_id"] == "id-4" and report["changes"][0]["kept_id"] == "id-1"
+
+
+def test_float32_rounding_cannot_hide_an_original_protrusion(tmp_path):
+    # The source extends a micrometre beyond the wall. ENU rounds both x to 220.
+    report = generate(tmp_path / "scene", [(30, rect(200)), (6, rect(215, 2, 5.000001, 3))])
+    assert report["summary"]["covered_solids"] == 0
+    assert report["summary"]["solids"] == 2
+
+
+def test_common_wall_has_matching_vertices_and_preserves_two_heights(tmp_path):
+    from backend.scene.lod1_overlap import shared_wall
+
+    root = tmp_path / "wall"
+    footprints = [(7, rect(19.96, 2, 12, 6)), (30, rect(0))]
+    report = generate(root, footprints)
+    q = report["summary"]
+    assert q["aligned_pairs"] == q["shared_walls"] == q["resolved_overlaps"] == 1
+    assert not q["overlaps"] and not q["overlap_area_m2"]
+    assert 0 < q["max_shift_m"] <= 0.15 and 0 < q["max_area_fraction"] <= 0.005
+    assert q["solids"] == 2 and not q["thin_roofs"]
+    low, high = indexed(root)
+    assert low.touches(high) and shared_wall(low, high) > 5.9
+    mesh = trimesh.load(next(root.rglob("*_buildings.ply")), process=False)
+    assert set(mesh.vertices[:, 2]) == {0, 7, 30}
+    assert mesh.is_volume
+    original = tmp_path / "original"
+    generate(original, footprints, refine=False)
+    assert shapely.union_all(indexed(original)).equals(low.union(high))
+
+
+def test_small_intrusion_at_a_corner_snaps_without_notching_roof(tmp_path):
+    root = tmp_path / "corner"
+    diamond = [(19.98, 5), (26, 1), (32, 5), (26, 9)]
+    report = generate(root, [(6, diamond), (12, rect(0))])
+    q = report["summary"]
+    assert q["snapped_corners"] == q["resolved_overlaps"] == 1
+    assert not q["shared_walls"] and not q["thin_roofs"] and q["max_shift_m"] <= 0.05
+    a, b = indexed(root)
+    point = a.intersection(b)
+    assert point.geom_type == "Point" and point.coords[0] in a.exterior.coords
+    assert point.coords[0] in b.exterior.coords
+
+
+def test_no_partial_cut_if_second_mesh_or_error_budget_fails(tmp_path, monkeypatch):
+    from backend.scene import geojson_buildings as geo
+
+    footprints = [(8, rect(19.96, 2, 12, 6)), (25, rect(0))]
+    original = tmp_path / "original"
+    generate(original, footprints, refine=False)
+    real = geo._extrude_polygon
+
+    def reject_noded_wall(rings, height, **kwargs):
+        if height == 25 and len(rings[0]) > 4:
+            return None
+        return real(rings, height, **kwargs)
+
+    monkeypatch.setattr(geo, "_extrude_polygon", reject_noded_wall)
+    root = tmp_path / "wall"
+    report = generate(root, footprints)
+    assert not report["changes"] and report["summary"]["overlaps"] == 1
+    for before, after in zip(indexed(original), indexed(root), strict=True):
+        assert before.equals_exact(after, 0)
+    # Still under 1% of the smaller footprint, but beyond its 0.5% movement budget.
+    budget = generate(tmp_path / "budget", [(8, rect(19.88, 0, 20, 6)), (25, rect(0, 0, 20, 6))])
+    assert budget["summary"]["overlaps"] == 1 and not budget["changes"]
+
+
+def test_reject_wall_if_junction_creates_sliver_in_opposite_roof(tmp_path):
+    # The shorter wall would end just 6 cm from the taller building's corner.
+    report = generate(tmp_path / "scene", [(8, rect(19.96, 0.06, 12, 8)), (25, rect(0))])
+    q = report["summary"]
+    assert not report["changes"] and q["overlaps"] == 1 and q["thin_roofs"] == 0

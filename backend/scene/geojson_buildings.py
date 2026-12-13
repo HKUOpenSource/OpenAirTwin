@@ -683,7 +683,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 continue
             if quality:
                 quality.add((feature_index, polygon_index), cells, parts, solids, height,
-                            properties.get("height"), repaired)
+                            properties.get("height"), repaired, source, properties.get("id"))
             else:
                 store(cells, solids, [[len(r) for r in rings] for rings in parts], repaired)
 
