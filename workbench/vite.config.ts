@@ -295,6 +295,11 @@ export default defineConfig({
               priority: 10,
             })),
             {
+              name: "scene-explorer",
+              test: /src[\\/]app-shell[\\/](?:SceneExplorer|WorldMap|explorer-api)\./,
+              priority: 8,
+            },
+            {
               name: "app-core",
               test: isApplicationModule,
               priority: 0,

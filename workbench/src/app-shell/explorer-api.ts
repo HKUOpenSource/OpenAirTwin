@@ -1,0 +1,112 @@
+export type Point = [lat: number, lon: number];
+export type Bounds = [west: number, south: number, east: number, north: number];
+export interface Scene {
+  key: string;
+  label: string;
+  provider: string;
+  center: [number, number] | null;
+  buildings: number | null;
+  tiles: number | null;
+}
+export interface Job {
+  id: string;
+  key: string;
+  label: string;
+  status: "preparing" | "cancelling" | "ready" | "failed" | "cancelled";
+  progress: number;
+  message: string;
+}
+export interface Library {
+  active: string;
+  version: string;
+  scenes: Scene[];
+  job: Job | null;
+}
+export type Estimate = { key: string; bounds: Bounds } & (
+  | { ready: true }
+  | {
+      ready: false;
+      token: string;
+      tiles: string[];
+      cached: number;
+      files: number;
+      bytes: number;
+      unknown: number;
+      free: number;
+      enough: boolean;
+    }
+);
+export async function explorer<T>(action = "", body?: object): Promise<T> {
+  const response = await fetch("/api/explorer" + action, {
+    signal: AbortSignal.timeout(90000),
+    ...(body
+      ? {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-OAT-Explorer": "1",
+          },
+          body: JSON.stringify(body),
+        }
+      : {}),
+  });
+  const value = (await response.json()) as T & { error?: string };
+  if (!response.ok) throw new Error(value.error ?? "Explorer request failed.");
+  return value;
+}
+
+export function displaySize(bytes: number) {
+  if (!bytes) return "0 B";
+  const unit = Math.min(3, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return (
+    (bytes / 1024 ** unit).toFixed(1) +
+    " " +
+    String(["B", "KiB", "MiB", "GiB"][unit])
+  );
+}
+
+export function coordinates(lat: string, lon: string): Point | null {
+  const point: Point = [Number(lat), Number(lon)];
+  return lat.trim() &&
+    lon.trim() &&
+    Math.abs(point[0]) <= 85 &&
+    Math.abs(point[1]) <= 180
+    ? point
+    : null;
+}
+
+export interface Place {
+  label: string;
+  point: Point;
+}
+let lastSearch = 0;
+export async function search(query: string): Promise<Place[]> {
+  const pair = query.split(",");
+  if (pair.length === 2) {
+    const point = coordinates(pair[0] ?? "", pair[1] ?? "");
+    if (point) return [{ label: query, point }];
+  }
+  if (Date.now() - lastSearch < 1100)
+    throw new Error("Wait a moment before searching again.");
+  lastSearch = Date.now();
+  const params = new URLSearchParams({
+    q: query.trim(),
+    format: "jsonv2",
+    limit: "5",
+  });
+  const response = await fetch(
+    "https://nominatim.openstreetmap.org/search?" + params.toString(),
+    { signal: AbortSignal.timeout(12000) },
+  );
+  if (!response.ok)
+    throw new Error("Place search unavailable. Enter coordinates instead.");
+  const results = (await response.json()) as {
+    display_name: string;
+    lat: string;
+    lon: string;
+  }[];
+  return results.flatMap((item) => {
+    const point = coordinates(item.lat, item.lon);
+    return point ? [{ label: item.display_name, point }] : [];
+  });
+}

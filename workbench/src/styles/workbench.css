@@ -585,6 +585,10 @@
     height: 100%;
   }
 
+  .oat-entry-sidebar .oat-brand-logo {
+    height: 18px;
+  }
+
   .oat-entry-sidebar {
     position: absolute;
     top: 14px;
@@ -1317,5 +1321,165 @@
   .radarTargetLabel.selected {
     background: #ffffff;
     box-shadow: 0 4px 14px rgba(15, 23, 42, 0.22);
+  }
+}
+
+@layer oat-layout {
+  .oat-world {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    border: 1px solid var(--oat-border-hairline);
+    padding: 0;
+    width: min(1380px, 96vw);
+    height: min(930px, 94dvh);
+    max-height: 100dvh;
+    max-width: 100vw;
+    border-radius: 16px;
+    box-shadow: var(--oat-shadow-floating);
+    overflow: hidden;
+    color: var(--oat-canvas-title);
+    background: #fff;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .oat-world[open] {
+    display: grid;
+    grid-template: 54px minmax(0, 1fr) / 355px minmax(0, 1fr);
+  }
+  .oat-world::backdrop {
+    background: rgba(16, 30, 50, 0.44);
+    backdrop-filter: blur(3px);
+  }
+  .oat-world header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--oat-border-hairline);
+  }
+  .oat-world header h1 {
+    font-size: 16px;
+    font-weight: 650;
+    flex: 1;
+  }
+  .oat-world header > span {
+    max-width: 39%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--oat-canvas-label);
+  }
+  .oat-world aside,
+  .oat-world-stack,
+  .oat-world-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .oat-world aside {
+    overflow: auto;
+    padding: 16px;
+    overscroll-behavior: contain;
+    border-right: 1px solid var(--oat-border-hairline);
+  }
+  .oat-world aside > * {
+    flex-shrink: 0;
+  }
+  .oat-world p {
+    color: var(--oat-canvas-label);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .oat-world a,
+  .oat-world b {
+    color: #1656b1;
+    text-decoration: underline;
+  }
+  .oat-world b {
+    text-decoration: none;
+  }
+  .oat-world-row {
+    display: flex;
+    align-items: end;
+    gap: 6px;
+  }
+  .oat-world-row > * {
+    min-width: 0;
+    flex-grow: 1;
+  }
+  .oat-world-row > button {
+    flex-shrink: 0;
+  }
+  .oat-world-card,
+  .oat-world-alert {
+    padding: 12px;
+    border: 1px solid var(--oat-border-hairline);
+    border-radius: 10px;
+    background: #f7f9fc;
+    overflow-wrap: anywhere;
+    gap: 6px;
+  }
+  .oat-world-card[data-current="true"] {
+    background: #eef5ff;
+    border-color: #90b9fa;
+  }
+  .oat-world-alert {
+    background: #fff4ec;
+    color: #923611;
+  }
+  .oat-world-card progress {
+    width: 100%;
+    accent-color: #1351cc;
+  }
+  .oat-world-stage {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+  }
+  .oat-world-map {
+    position: absolute;
+    inset: 0;
+    cursor: crosshair;
+  }
+  .oat-world-hint {
+    position: absolute;
+    z-index: 1000;
+    bottom: 32px;
+    left: 50%;
+    transform: translateX(-50%);
+    pointer-events: none;
+    background: var(--oat-surface-glass-strong);
+    border-radius: 9px;
+    padding: 8px 14px;
+    box-shadow: var(--oat-shadow-floating);
+    width: max-content;
+    max-width: 88%;
+    text-align: center;
+  }
+  @media (max-width: 760px) {
+    .oat-world {
+      width: 100vw;
+      height: 100dvh;
+      border-radius: 0;
+    }
+    .oat-world[open] {
+      grid-template: 48px minmax(170px, 38dvh) minmax(0, 1fr) / minmax(0, 1fr);
+    }
+    .oat-world header > span {
+      display: none;
+    }
+    .oat-world-stage {
+      grid-row: 2;
+    }
+    .oat-world aside {
+      grid-row: 3;
+    }
+    .oat-world-hint {
+      bottom: 25px;
+      font-size: 11px;
+    }
   }
 }
