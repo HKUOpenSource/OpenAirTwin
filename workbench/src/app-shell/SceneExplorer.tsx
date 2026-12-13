@@ -28,6 +28,7 @@ import {
   Preparation,
   ReviewSummary,
   SceneList,
+  RemovedScenes,
   SearchResults,
   SwitchSummary,
 } from "./ExplorerPanels.tsx";
@@ -44,6 +45,7 @@ import {
   type Place,
   type Point,
   type Scene,
+  type Removal,
 } from "./explorer-api.ts";
 
 interface Props {
@@ -60,7 +62,9 @@ function message(error: unknown) {
 
 export default function SceneExplorer({ open, close, report }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const [library, setLibrary] = useState<Library | null>(null);
+  const [latest, setLatest] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [target, setTarget] = useState<Scene | null>(null);
   const [error, setError] = useState("");
@@ -137,7 +141,19 @@ export default function SceneExplorer({ open, close, report }: Props) {
               ? "Ready"
               : "",
         );
-        if (!running) return;
+        if (!running) {
+          const deadlines = (next.removed ?? []).flatMap((item) =>
+            item.remaining_ms === null ? [] : [item.remaining_ms],
+          );
+          if (deadlines.length)
+            timer = window.setTimeout(
+              () => {
+                void refresh();
+              },
+              Math.min(...deadlines) + 50,
+            );
+          return;
+        }
       } catch (reason) {
         if (!live) return;
         setError(message(reason));
@@ -202,6 +218,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
     ]);
   }
   function choose(scene: Scene) {
+    setLatest(null);
     setError("");
     setTarget(scene);
     locate(
@@ -274,6 +291,39 @@ export default function SceneExplorer({ open, close, report }: Props) {
       setRevision((value) => value + 1);
     });
   }
+  function changeLibrary(
+    action: "hide" | "delete" | "restore",
+    payload: object,
+  ) {
+    if (!library) return;
+    void run("Updating scenes…", async () => {
+      try {
+        const next = await explorer<Library & { token: string | null }>(
+          "/" + action,
+          { ...payload, version: library.version },
+        );
+        setLibrary(next);
+        setLatest(next.token);
+        setReview(null);
+        if (!next.job) report("");
+      } finally {
+        // Keep Undo and failures visible even when editing a long list.
+        panel.current?.scrollTo({ top: 0 });
+        setRevision((value) => value + 1);
+      }
+    });
+  }
+  function manage(scene: Scene) {
+    if (scene.removal)
+      changeLibrary(scene.removal, {
+        key: scene.key,
+        generation: scene.generation,
+      });
+  }
+  function restore(item: Removal) {
+    changeLibrary("restore", { token: item.token });
+  }
+
   function activate() {
     if (!target || !library) return;
     void run("Opening scene…", async () => {
@@ -306,10 +356,15 @@ export default function SceneExplorer({ open, close, report }: Props) {
   function showPage(value: string) {
     if (disabled) return;
     if (value === "edit" && point && (target || saved)) locate(point);
+    setLatest(null);
     setSaved(value === "library");
     setTarget(null);
     setError("");
     if (value === "library") setRevision((v) => v + 1);
+  }
+  function dismiss() {
+    setLatest(null);
+    close();
   }
   function changeShape(next: string) {
     invalidate();
@@ -396,7 +451,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
       aria-label="Global Scene Explorer"
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        dismiss();
       }}
     >
       <header className="oat-world-header">
@@ -416,7 +471,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
           size="md"
           icon={<X size={18} />}
           variant="ghost"
-          onClick={close}
+          onClick={dismiss}
         />
       </header>
       <aside aria-label="Scene tools">
@@ -449,6 +504,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
           aria-label={saved ? "New area" : "My scenes"}
         />
         <div
+          ref={panel}
           className="oat-world-scroll"
           data-page={page}
           role="tabpanel"
@@ -479,7 +535,20 @@ export default function SceneExplorer({ open, close, report }: Props) {
             <SwitchSummary scene={target} />
           ) : saved ? (
             library ? (
-              <SceneList library={library} choose={choose} />
+              <>
+                <RemovedScenes
+                  items={library.removed ?? []}
+                  latest={latest}
+                  restore={restore}
+                  disabled={disabled}
+                />
+                <SceneList
+                  library={library}
+                  choose={choose}
+                  disabled={disabled}
+                  manage={manage}
+                />
+              </>
             ) : (
               <Text color="secondary">Loading scenes…</Text>
             )

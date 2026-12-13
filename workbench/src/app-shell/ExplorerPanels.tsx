@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { MoreMenu } from "@astryxdesign/core/MoreMenu";
+import { Toast } from "@astryxdesign/core/Toast";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -5,7 +9,14 @@ import { Divider } from "@astryxdesign/core/Divider";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { Text } from "@astryxdesign/core/Text";
-import { Building2, ChevronRight, Layers, MapPin } from "lucide-react";
+import {
+  Building2,
+  ChevronRight,
+  Layers,
+  MapPin,
+  Trash2,
+  EyeOff,
+} from "lucide-react";
 import {
   displaySize,
   sceneName,
@@ -15,6 +26,7 @@ import {
   type Library,
   type Place,
   type Scene,
+  type Removal,
 } from "./explorer-api.ts";
 
 function sceneDetails(scene: Scene) {
@@ -29,10 +41,16 @@ function sceneDetails(scene: Scene) {
 export function SceneList({
   library,
   choose,
+  disabled,
+  manage,
 }: {
   library: Library;
+  disabled: boolean;
+  manage: (scene: Scene) => void;
   choose: (scene: Scene) => void;
 }) {
+  const [pending, setPending] = useState<Scene | null>(null);
+  const deleting = pending?.removal === "delete";
   const readyKey = library.job?.status === "ready" ? library.job.key : null;
   // Keep a just-prepared scene visible even in a long library.
   const scenes = readyKey
@@ -41,52 +59,213 @@ export function SceneList({
       )
     : library.scenes;
   return (
-    <List hasDividers density="spacious" edge="outset">
-      {scenes.map((scene) => {
-        const active = scene.key === library.active;
-        const ready = scene.key === readyKey;
-        const name = sceneName(scene);
-        const content = {
-          label: (
-            <Text type="body" weight="semibold" maxLines={2}>
-              {name}
-            </Text>
-          ),
-          description: sceneDetails(scene),
-          startContent: (
-            <span className="oat-world-icon">
-              {scene.provider === "open3dhk" ? (
-                <Building2 size={18} />
-              ) : (
-                <Layers size={18} />
-              )}
-            </span>
-          ),
-        };
-        return active ? (
-          <ListItem
-            key={scene.key}
-            {...content}
-            endContent={<Badge label="Active" variant="success" />}
-          />
-        ) : (
-          <ListItem
-            key={scene.key}
-            {...content}
-            aria-label={"Open " + name}
-            onClick={() => {
-              choose(scene);
-            }}
-            endContent={
-              <span className="oat-world-line">
-                {ready ? <Badge label="Ready" variant="info" /> : null}
-                <ChevronRight size={16} />
+    <>
+      <List hasDividers density="spacious" edge="outset">
+        {scenes.map((scene) => {
+          const active = scene.key === library.active;
+          const ready = scene.key === readyKey;
+          const name = sceneName(scene);
+          const content = {
+            label: (
+              <Text type="body" weight="semibold" maxLines={2}>
+                {name}
+              </Text>
+            ),
+            description: (
+              <span className="oat-world-scene-info">
+                {sceneDetails(scene)}
+                {scene.size_bytes != null ? (
+                  <span>{displaySize(scene.size_bytes)}</span>
+                ) : null}
               </span>
+            ),
+            startContent: (
+              <span className="oat-world-icon">
+                {scene.provider === "open3dhk" ? (
+                  <Building2 size={18} />
+                ) : (
+                  <Layers size={18} />
+                )}
+              </span>
+            ),
+          };
+          return active ? (
+            <ListItem
+              key={scene.key}
+              {...content}
+              endContent={<Badge label="Active" variant="success" />}
+            />
+          ) : (
+            <ListItem
+              key={scene.key}
+              {...content}
+              aria-label={"Open " + name}
+              isDisabled={disabled}
+              onClick={() => {
+                choose(scene);
+              }}
+              endContent={
+                <span className="oat-world-line">
+                  {ready ? <Badge label="Ready" variant="info" /> : null}
+                  {scene.removal ? (
+                    <MoreMenu
+                      label={"Manage " + name}
+                      size="sm"
+                      variant="ghost"
+                      isDisabled={disabled}
+                      items={[
+                        {
+                          label: "Open scene",
+                          onClick: () => {
+                            choose(scene);
+                          },
+                        },
+                        {
+                          label:
+                            scene.removal === "delete"
+                              ? "Delete scene"
+                              : "Remove from library",
+                          icon:
+                            scene.removal === "delete" ? (
+                              <Trash2 size={16} />
+                            ) : (
+                              <EyeOff size={16} />
+                            ),
+                          variant:
+                            scene.removal === "delete"
+                              ? "destructive"
+                              : "default",
+                          onClick: () => {
+                            setPending(scene);
+                          },
+                        },
+                      ]}
+                    />
+                  ) : (
+                    <ChevronRight size={16} />
+                  )}
+                </span>
+              }
+            />
+          );
+        })}
+      </List>
+      {pending ? (
+        <AlertDialog
+          isOpen
+          title={(deleting ? "Delete " : "Remove ") + sceneName(pending) + "?"}
+          description={
+            deleting
+              ? (pending.size_bytes != null
+                  ? displaySize(pending.size_bytes) + " of scene files"
+                  : "Scene files") +
+                " will be deleted in 30 seconds. Downloaded source data stays cached."
+              : "Remove this import from My scenes. Its files stay on disk."
+          }
+          cancelLabel="Cancel"
+          actionLabel={deleting ? "Delete" : "Remove"}
+          actionVariant={deleting ? "destructive" : "primary"}
+          onOpenChange={(open) => {
+            if (!open) setPending(null);
+          }}
+          onAction={() => {
+            setPending(null);
+            manage(pending);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function RemovedScenes({
+  items,
+  latest,
+  restore,
+  disabled,
+}: {
+  items: Removal[];
+  latest: string | null;
+  restore: (item: Removal) => void;
+  disabled: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const imports = items.filter((item) => item.remaining_ms === null);
+  const receipts = items.filter(
+    (item) =>
+      (item.remaining_ms !== null || latest === item.token) &&
+      !dismissed.includes(item.token),
+  );
+  if (!items.length) return null;
+  return (
+    <>
+      {receipts.map((item) => (
+        <div className="oat-world-notice" key={item.token}>
+          <Toast
+            type="info"
+            body={
+              sceneName(item) +
+              (item.remaining_ms === null ? " removed" : " deleted")
             }
+            endContent={
+              <Button
+                label="Undo"
+                size="sm"
+                variant="secondary"
+                isDisabled={disabled}
+                onClick={() => {
+                  restore(item);
+                }}
+              />
+            }
+            isAutoHide={item.remaining_ms === null}
+            autoHideDuration={6000}
+            onDismiss={() => {
+              setDismissed((current) => [...current, item.token]);
+            }}
           />
-        );
-      })}
-    </List>
+        </div>
+      ))}
+      {imports.length ? (
+        <section className="oat-world-group">
+          <Button
+            label={
+              (expanded ? "Hide removed imports" : "Removed imports") +
+              " (" +
+              String(imports.length) +
+              ")"
+            }
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setExpanded(!expanded);
+            }}
+          />
+          {expanded ? (
+            <List density="compact" edge="outset">
+              {imports.map((item) => (
+                <ListItem
+                  key={item.token}
+                  label={sceneName(item)}
+                  endContent={
+                    <Button
+                      label="Show"
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={disabled}
+                      onClick={() => {
+                        restore(item);
+                      }}
+                    />
+                  }
+                />
+              ))}
+            </List>
+          ) : null}
+        </section>
+      ) : null}
+    </>
   );
 }
 

@@ -1457,6 +1457,33 @@
     text-decoration: underline;
     text-underline-offset: 2px;
   }
+  .oat-world-scene-info {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 12px;
+    align-items: baseline;
+    overflow: hidden;
+  }
+  .oat-world-scene-info > span {
+    position: relative;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Clip the separator when the size wraps to its own line. */
+  .oat-world-scene-info > span::before {
+    position: absolute;
+    inset-inline-start: -8px;
+    content: "·";
+  }
+  .oat-world-notice {
+    overflow-wrap: anywhere;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .oat-world-notice > * {
+    max-width: 100%;
+    min-width: 0;
+  }
   .oat-world-icon {
     display: grid;
     place-items: center;

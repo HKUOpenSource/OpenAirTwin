@@ -7,10 +7,13 @@ async function openExplorer(page) {
     active: "home",
     scenes: [
       {key: "home", label: "Hong Kong", provider: "open3dhk"},
-      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, tiles: 4},
+      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, tiles: 4, generation: "v1", removal: "delete", size_bytes: 1048576},
+      {key: "import", label: "Futian", provider: "globalbuildingatlas", buildings: 28521, tiles: 36, generation: "v2", removal: "hide", size_bytes: 100000000},
     ],
     job: null,
+    removed: [],
   };
+  const removed = new Map();
   await page.route("https://tiles.openfreemap.org/**", route => route.abort());
   await page.route("**/api/explorer**", route => {
     const request = route.request();
@@ -18,6 +21,21 @@ async function openExplorer(page) {
     if (action === "explorer") return route.fulfill({json: state});
     expect(request.headers()["x-oat-explorer"]).toBe("1");
     calls.push([action, request.postDataJSON()]);
+    if (action === "delete" || action === "hide") {
+      const {key} = request.postDataJSON();
+      const scene = state.scenes.find(item => item.key === key);
+      const token = "receipt-" + key;
+      state.scenes = state.scenes.filter(item => item.key !== key);
+      removed.set(token, scene);
+      state.removed.push({token, key, label: scene.label, remaining_ms: action === "hide" ? null : 30000});
+      return route.fulfill({json: {...state, token}});
+    }
+    if (action === "restore") {
+      const {token} = request.postDataJSON();
+      state.scenes.push(removed.get(token));
+      state.removed = state.removed.filter(item => item.token !== token);
+      return route.fulfill({json: {...state, token: null}});
+    }
     if (action === "estimate") {
       return route.fulfill({json: {
         token: "estimate", key: "city", ready: false, bounds: [2.34, 48.85, 2.36, 48.87],
@@ -112,4 +130,68 @@ test("compact explorer keeps scene selection separate and actions visible on nar
   await expect(dialog.getByRole("button", {name: "Download and prepare"})).toBeInViewport({ratio: 1});
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(calls.map(([action]) => action)).toEqual(["estimate"]);
+});
+
+test("deletion requires confirmation and supports undo without switching scenes", async ({page}) => {
+  const calls = await openExplorer(page);
+  await page.getByRole("tab", {name: "My scenes"}).click();
+  await expect(page.getByRole("button", {name: "Manage Hong Kong"})).toHaveCount(0);
+  await expect(page.getByText("1.0 MiB", {exact: true})).toBeVisible();
+  const manage = page.getByRole("button", {name: "Manage Paris"});
+  await manage.click();
+  await page.getByText("Delete scene", {exact: true}).click();
+  await expect(page.getByRole("button", {name: "Cancel", exact: true})).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(manage).toBeVisible();
+  expect(calls).toEqual([]);
+  await manage.click();
+  await page.getByText("Delete scene", {exact: true}).click();
+  await page.getByRole("button", {name: "Delete", exact: true}).click();
+  await expect(manage).toHaveCount(0);
+  await page.getByRole("button", {name: "Undo"}).click();
+  await expect(manage).toBeVisible();
+  expect(calls).toEqual([
+    ["delete", {key: "paris", generation: "v1", version: "local"}],
+    ["restore", {token: "receipt-paris", version: "local"}],
+  ]);
+});
+
+test("on mobile an imported scene can be removed and shown again", async ({page}) => {
+  await page.setViewportSize({width: 375, height: 740});
+  const calls = await openExplorer(page);
+  const saved = page.getByRole("tab", {name: "My scenes"});
+  await saved.click();
+  const manage = page.getByRole("button", {name: "Manage Futian"});
+  await manage.click();
+  await page.getByText("Remove from library").click();
+  await expect(page.getByText(/files stay on disk/)).toBeVisible();
+  await page.getByRole("button", {name: "Remove", exact: true}).click();
+  await expect(manage).toHaveCount(0);
+  await page.getByRole("button", {name: "Close explorer"}).click();
+  await page.getByRole("button", {name: "Explore world"}).click();
+  await saved.click();
+  await page.getByRole("button", {name: "Removed imports (1)"}).click();
+  const show = page.getByRole("button", {name: "Show", exact: true});
+  await expect(show).toBeInViewport();
+  await show.click();
+  await expect(manage).toBeVisible();
+  expect(calls).toEqual([
+    ["hide", {key: "import", generation: "v2", version: "local"}],
+    ["restore", {token: "receipt-import", version: "local"}],
+  ]);
+});
+
+test("a server conflict keeps the scene and shows the reason", async ({page}) => {
+  await openExplorer(page);
+  await page.route("**/api/explorer/delete", route => route.fulfill({
+    status: 409, json: {error: "Scene in use or unavailable. Try again later."},
+  }));
+  await page.getByRole("tab", {name: "My scenes"}).click();
+  const manage = page.getByRole("button", {name: "Manage Paris"});
+  await manage.click();
+  await page.getByText("Delete scene", {exact: true}).click();
+  await page.getByRole("button", {name: "Delete", exact: true}).click();
+  await expect(page.getByText("Scene in use or unavailable. Try again later.")).toBeVisible();
+  await expect(manage).toBeEnabled();
+  await expect(page.getByRole("button", {name: "Undo"})).toHaveCount(0);
 });

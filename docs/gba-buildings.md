@@ -50,7 +50,7 @@ replace LoD3 facade, roof, or terrain detail.
    read may need to finish first. Validated files remain in `gba-cache/`.
    A later import can reuse files but still scans the source for a new area.
    Moving the map never initiates a building download or changes the simulation.
-5. In **My scenes**, choose **Open scene** and confirm the switch. The browser
+5. In **My scenes**, select a scene and confirm the switch. The browser
    reloads with the new scene's entry map. Review the selected tiles and load
    them to enter 3D. Use the same dialog to return to Hong Kong.
 
@@ -67,6 +67,29 @@ clears the current RT selection, device placements and displayed results.
 Reload other tabs before continuing there. Stale requests from the old
 workspace are rejected. To keep two workspaces active, run separate servers
 with distinct ports and generated directories.
+
+### Removing and restoring scenes
+
+In **My scenes**, use the **…** menu beside a scene. The size shown is the
+total size of its local files, excluding shared downloads. It can take up
+to 30 seconds to reflect changes.
+
+- For an area prepared in the Explorer, choose **Delete scene** and confirm.
+  **Undo** restores it for 30 seconds, even after a page reload. The server
+  moves it out of the list immediately and checks the file inventory again
+  before deleting it. Cleanup resumes on restart. Preparing the same area
+  again never overwrites a new scene with an older copy.
+- For a GBA import under the generated directory, **Remove from library**
+  hides it for all clients using that library. Its files stay in place.
+  Use **Undo** or **Removed imports → Show** to bring it back at any time.
+- Neither action clears the shared GBA cache. The startup and active scenes
+  are protected. Switch away from a scene before deleting it. Servers with
+  this version also protect scenes they have open in a shared library.
+  Stop older servers pointing to the same data before deleting a scene.
+
+The server refuses deletion if the scene has changed since the list was
+loaded or contains symbolic links or unrelated files. Refresh **My scenes**
+and check the directory before retrying.
 
 ## Official Data Source
 

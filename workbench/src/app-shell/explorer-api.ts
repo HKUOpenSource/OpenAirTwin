@@ -4,11 +4,14 @@ export interface Scene {
   key: string;
   label: string;
   provider: string;
+  generation: string | null;
+  removal: "delete" | "hide" | null;
+  size_bytes: number | null;
   center: [number, number] | null;
   buildings: number | null;
   tiles: number | null;
 }
-export function sceneName(scene: Scene) {
+export function sceneName(scene: Pick<Scene, "label">) {
   return scene.label.replace(/ · (Open3D HK|GlobalBuildingAtlas)$/u, "");
 }
 export interface Job {
@@ -19,7 +22,15 @@ export interface Job {
   progress: number;
   message: string;
 }
+export interface Removal {
+  key: string;
+  token: string;
+  label: string;
+  remaining_ms: number | null;
+}
+
 export interface Library {
+  removed?: Removal[];
   active: string;
   version: string;
   scenes: Scene[];
