@@ -140,6 +140,7 @@ class DeepMIMOJobManager:
         self.max_stored_jobs = int(max_stored_jobs)
         self.job_ttl_seconds = float(job_ttl_seconds)
         self._jobs: dict[str, DeepMIMOJob] = {}
+        self.scene_root = config.SCENE_ROOT
         self._download_leases: dict[str, int] = {}
         self._lock = Lock()
         self.job_root.mkdir(parents=True, exist_ok=True)
@@ -191,6 +192,10 @@ class DeepMIMOJobManager:
                 shutil.rmtree(job_dir, ignore_errors=True)
                 raise
             return job
+
+    def has_active_jobs(self) -> bool:
+        with self._lock:
+            return any(job.status in _ACTIVE_STATUSES for job in self._jobs.values())
 
     def get_job(self, job_id: str) -> DeepMIMOJob | None:
         with self._lock:
@@ -361,7 +366,7 @@ class DeepMIMOJobManager:
                 cwd=str(config.PROJECT_ROOT),
                 env={
                     **dict(__import__("os").environ),
-                    "OAT_SCENE_ROOT": str(config.SCENE_ROOT),
+                    "OAT_SCENE_ROOT": str(self.scene_root),
                 },
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,

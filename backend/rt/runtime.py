@@ -91,6 +91,22 @@ class RTRuntime:
         with self.lock:
             return self._status_dict_unlocked()
 
+    def switch_builder(self, builder: TileSceneXmlBuilder) -> None:
+        with self.lock:
+            if self.status == "loading" or self.load_lock.locked():
+                raise SceneNotReady("busy", "Wait for the current scene to finish loading.")
+            self.generation += 1
+            release = self.scene is not None
+            self.scene_builder = builder
+            self.scene = None
+            self.active_tile_ids = self.requested_tile_ids = ()
+            self.active_shape_count = self.requested_shape_count = 0
+            self.active_scene_xml = self.preload_seconds = None
+            self.status = "empty"
+            self.message = "No Sionna RT tiles selected"
+        if release:
+            self._flush_runtime_memory()
+
     def request_scene_selection(self, tile_ids: object) -> dict:
         with self.lock:
             normalized_tile_ids = self.scene_builder.normalize_tile_ids(tile_ids)

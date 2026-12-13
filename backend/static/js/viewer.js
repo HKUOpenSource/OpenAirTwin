@@ -245,7 +245,10 @@ function positiveSizeBytes(value) {
 
 function bundleUrl(bundle) {
   const url = `/api/scene/bundle/${encodeURIComponent(bundle.bundle_id)}`;
-  return bundle.cache_key ? `${url}?v=${encodeURIComponent(bundle.cache_key)}` : url;
+  const query = new URLSearchParams();
+  if (bundle.cache_key) query.set("v", bundle.cache_key);
+  if (bundle.scene_token) query.set("scene", bundle.scene_token);
+  return query.size ? `${url}?${query}` : url;
 }
 
 export class Viewer {

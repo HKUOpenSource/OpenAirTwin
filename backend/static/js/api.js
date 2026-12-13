@@ -63,6 +63,8 @@ function requestSignal(externalSignal, timeoutMs) {
   };
 }
 
+let sceneToken = null;
+
 export async function requestJson(url, options = {}) {
   const {
     timeoutMs = API_TIMEOUTS.action,
@@ -71,6 +73,9 @@ export async function requestJson(url, options = {}) {
   } = options;
   const combined = requestSignal(externalSignal, timeoutMs);
   try {
+    if (sceneToken && url.startsWith("/api/")) {
+      fetchOptions.headers = {...fetchOptions.headers, "X-OAT-Scene": sceneToken};
+    }
     const response = await fetch(url, {...fetchOptions, signal: combined.signal});
     let payload = {};
     try {
@@ -86,6 +91,13 @@ export async function requestJson(url, options = {}) {
         kind: response.status >= 500 ? "server" : "request",
         status: response.status,
       });
+    }
+    if (payload?.scene_token && (url === "/api/scene/manifest" || url === "/api/scene/coverage")) {
+      if (sceneToken && sceneToken !== payload.scene_token) {
+        throw new ApiRequestError("The active scene changed. Reload this page.", {status: 409});
+      }
+      sceneToken = payload.scene_token;
+      for (const bundle of payload.bundles || []) bundle.scene_token = sceneToken;
     }
     return payload;
   } catch (error) {

@@ -114,6 +114,10 @@ class InProcessJobManager:
                 raise self._queue_full_type(self.max_pending_jobs) from None
         return job
 
+    def has_active_jobs(self) -> bool:
+        with self._lock:
+            return any(job.status in _ACTIVE_STATUSES for job in self._jobs.values())
+
     def get_job(self, job_id: str) -> JobT | None:
         with self._lock:
             self._cleanup_locked(time.time())

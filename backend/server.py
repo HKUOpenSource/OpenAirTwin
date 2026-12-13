@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import timezone
+from uuid import uuid4
 from email.utils import formatdate, parsedate_to_datetime
 import html
 import json
@@ -24,6 +26,7 @@ from backend.features.core import (
 from backend.jobs.tile_download_jobs import TileDownloadBusy, TileDownloadJobManager
 from backend.rt.common import antenna_array_capabilities
 from backend.rt.runtime import RTRuntime, SceneNotReady
+from backend.scene.explorer import SceneExplorer
 from backend.scene.incremental_tiles import download_stage_and_integrate_tile, normalize_tile_id
 from backend.scene.open3dhk_coverage import is_open3dhk_download_base_url, open3dhk_tile_is_downloadable
 from backend.scene.scene_catalog import allows_tile_downloads, load_scene_coverage
@@ -147,6 +150,12 @@ class AppState:
     def __init__(self) -> None:
         self._closed = False
         self.reload_lock = threading.Lock()
+        self.scene_lock = threading.RLock()
+        self.scene_requests = 0
+        self.scene_token = uuid4().hex
+        self.scene_key = "home"
+        self.scene_root = config.SCENE_ROOT
+        self.explorer = SceneExplorer(config.GENERATED_ROOT, self.scene_root)
         ensure_scene_layout(config.SCENE_ROOT)
         self.manifest: SceneManifest = load_scene_manifest(config.SCENE_ROOT)
         self.manifest_lookup = self.manifest.mesh_lookup
@@ -173,6 +182,8 @@ class AppState:
     def close(self) -> None:
         if self._closed:
             return
+        if hasattr(self, "explorer"):
+            self.explorer.close()
         try:
             self.radar_job_manager.shutdown()
         finally:
@@ -181,12 +192,52 @@ class AppState:
             finally:
                 self._closed = True
 
+    def explore(self):
+        with self.scene_lock:
+            return dict(active=self.scene_key, version=self.scene_token, **self.explorer.describe())
+
+    def activate(self, key, version):
+        # No handler can enqueue work between the idle check and the root swap.
+        with self.scene_lock:
+            if version != self.scene_token:
+                raise SceneNotReady("stale", "The active scene changed. Reload this page.")
+            if key == self.scene_key:
+                return {"ok": True}
+            managers = (self.tile_download_job_manager, self.job_manager, self.mobility_job_manager,
+                        self.deepmimo_job_manager, self.radar_job_manager)
+            if self.scene_requests or any(manager.has_active_jobs() for manager in managers):
+                raise SceneNotReady("busy", "Wait for active requests, downloads and simulations to finish.")
+            root = next((path for k, path, _ in self.explorer.scenes() if k == key), None)
+            if root is None:
+                raise ValueError("Unknown scene. Refresh My scenes.")
+            # Prepare and validate everything before invalidating the current RT generation.
+            manifest = load_scene_manifest(root)
+            if not manifest.tiles or manifest.integrity["missing_mesh_count"]:
+                raise ValueError("This scene has missing meshes or no tiles.")
+            if not allows_tile_downloads(manifest.metadata):
+                coverage = load_scene_coverage(root)
+                defaults = manifest.metadata.get("default_tile_ids")
+                if (not defaults or not set(defaults) <= manifest.tiles.keys()
+                        or coverage.get("generation_id") != manifest.metadata.get("generation_id")
+                        or coverage.get("scene_id") != manifest.scene_id
+                        or {t["id"] for t in coverage["tiles"]} != manifest.tiles.keys()):
+                    raise ValueError("This scene has incomplete or mismatched coverage.")
+            builder = TileSceneXmlBuilder(root, config.GENERATED_ROOT / "rt_scene_xml" / key)
+            self.rt_runtime.switch_builder(builder)
+            self.rt_scene_builder = builder
+            self.manifest = manifest
+            self.manifest_lookup = manifest.mesh_lookup
+            self.deepmimo_job_manager.scene_root = self.scene_root = root
+            self.scene_key = key
+            self.scene_token = uuid4().hex
+            return {"ok": True}
+
     def reload_scene_catalog(self) -> None:
         with self.reload_lock:
-            manifest = load_scene_manifest(config.SCENE_ROOT)
+            manifest = load_scene_manifest(self.scene_root)
             manifest_lookup = manifest.mesh_lookup
             rt_scene_builder = TileSceneXmlBuilder(
-                config.SCENE_ROOT,
+                self.scene_root,
                 config.GENERATED_ROOT / "rt_scene_xml",
             )
             with self.rt_runtime.lock:
@@ -200,7 +251,7 @@ class AppState:
             raise ValueError("Incremental tile downloads are disabled for this scene")
         result = download_stage_and_integrate_tile(
             tile_id,
-            scene_root=config.SCENE_ROOT,
+            scene_root=self.scene_root,
             workspace_root=config.INCREMENTAL_TILE_ROOT,
             stage_root=config.INCREMENTAL_TILE_STAGE_ROOT,
             base_url=config.MAP_DOWNLOAD_BASE_URL,
@@ -500,7 +551,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             self.send_text("Unknown mesh id", code=404)
             return
 
-        file_path = resolve_under(config.SCENE_ROOT, mesh.relative_path)
+        file_path = resolve_under(self.scene_root, mesh.relative_path)
         if file_path is None or not file_path.is_file():
             self.send_text("Mesh file missing", code=404)
             return
@@ -513,18 +564,61 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            result = ensure_tile_bundle(config.SCENE_ROOT, bundle)
+            result = ensure_tile_bundle(self.scene_root, bundle)
         except Exception as exc:
             traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
             self.send_json({"ok": False, "error": "Internal server error"}, code=500)
             return
         self.send_bundle_file(result.bundle_path)
 
+    @property
+    def scene_root(self):
+        return getattr(self.app_state, "scene_root", config.SCENE_ROOT)
+
+    @contextmanager
+    def scene_request(self, path):
+        if not path.startswith("/api/") or not hasattr(self.app_state, "scene_lock"):
+            yield
+            return
+        state = self.app_state
+        with state.scene_lock:
+            token = self.headers.get("X-OAT-Scene") or parse_qs(urlparse(self.path).query).get("scene", [None])[0]
+            if token and token != state.scene_token:
+                raise SceneNotReady("stale", "The active scene changed. Reload this page.")
+            state.scene_requests += 1
+        try:
+            yield
+        finally:
+            with state.scene_lock:
+                state.scene_requests -= 1
+
+    def _explorer_action(self, path):
+        if self.headers.get_content_type() != "application/json" or self.headers.get("X-OAT-Explorer") != "1":
+            raise ValueError("Explorer actions require same-origin JSON requests.")
+        data = self.read_json_body()
+        explorer = self.app_state.explorer
+        if path == "/api/explorer/estimate":
+            self.send_json(explorer.estimate(data))
+        elif path == "/api/explorer/prepare":
+            self.send_json(explorer.prepare(data.get("token")), code=202)
+        elif path == "/api/explorer/cancel":
+            self.send_json(explorer.cancel(data.get("id")))
+        elif path == "/api/explorer/activate":
+            self.send_json(self.app_state.activate(data.get("key"), data.get("version")))
+        else:
+            self.send_text("Not Found", code=404)
+
     def do_GET(self) -> None:
         path = urlparse(self.path).path
 
         try:
-            self._dispatch_get(path)
+            if path == "/api/explorer":
+                self.send_json(self.app_state.explore())
+                return
+            with self.scene_request(path):
+                self._dispatch_get(path)
+        except SceneNotReady as exc:
+            self.send_json({"ok": False, "error": exc.message, "status": exc.status}, code=409)
         except (BrokenPipeError, ConnectionResetError):
             return
         except ValueError as exc:
@@ -573,10 +667,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                     "radar_build_id": config.RADAR_BUILD_ID,
                     "radar_contract_version": 1,
                     "scene_source_mode": "per_tile",
-                    "scene_root": str(config.SCENE_ROOT),
-                    "common_scene_xml": str(config.SCENE_ROOT / COMMON_SCENE_RELATIVE_PATH),
-                    "tile_xml_dir": str(config.SCENE_ROOT / TILE_SCENE_RELATIVE_DIR),
-                    "mesh_root": str(config.MESH_ROOT),
+                    "scene_root": str(self.scene_root),
+                    "common_scene_xml": str(self.scene_root / COMMON_SCENE_RELATIVE_PATH),
+                    "tile_xml_dir": str(self.scene_root / TILE_SCENE_RELATIVE_DIR),
+                    "mesh_root": str(self.scene_root / "meshes"),
                 }
             )
             return
@@ -590,11 +684,17 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/scene/manifest":
-            self.send_json(self.app_state.manifest.to_api_dict())
+            payload = self.app_state.manifest.to_api_dict()
+            if hasattr(self.app_state, "scene_token"):
+                payload["scene_token"] = self.app_state.scene_token
+            self.send_json(payload)
             return
 
         if path == "/api/scene/coverage":
-            self.send_json(load_scene_coverage(config.SCENE_ROOT))
+            payload = load_scene_coverage(self.scene_root)
+            if hasattr(self.app_state, "scene_token"):
+                payload["scene_token"] = self.app_state.scene_token
+            self.send_json(payload)
             return
 
         if path.startswith("/api/scene/tile-downloads/"):
@@ -625,37 +725,11 @@ class RequestHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
 
         try:
-            if path == "/api/rt/scene-selection":
-                payload = self.read_json_body()
-                tile_ids = payload.get("tile_ids", [])
-                self.send_json(self.app_state.rt_runtime.request_scene_selection(tile_ids))
+            if path.startswith("/api/explorer/"):
+                self._explorer_action(path)
                 return
-
-            if FEATURE_ROUTES.dispatch("POST", path, self):
-                return
-
-            if path.startswith("/api/scene/tile-downloads/") and path.endswith("/cancel"):
-                job_id = path.removeprefix("/api/scene/tile-downloads/").removesuffix("/cancel")
-                job = self.app_state.tile_download_job_manager.cancel_job(job_id)
-                if job is None:
-                    self.send_text("Unknown job id", code=404)
-                    return
-                self.send_json(job.to_status_dict())
-                return
-
-            if path == "/api/scene/tile-downloads":
-                payload = self.read_json_body()
-                manifest = getattr(self.app_state, "manifest", None)
-                if not allows_tile_downloads(getattr(manifest, "metadata", {})):
-                    raise ValueError("Incremental tile downloads are disabled for this scene")
-                tile_id = normalize_tile_id(str(payload.get("tile_id", ""))).internal
-                if is_open3dhk_download_base_url(config.MAP_DOWNLOAD_BASE_URL) and not open3dhk_tile_is_downloadable(tile_id):
-                    raise ValueError(f"No Open3D HK download is available for tile {tile_id}")
-                job = self.app_state.tile_download_job_manager.create_job(tile_id)
-                self.send_json({"ok": True, "job_id": job.job_id, "status": job.status, "tile_id": tile_id})
-                return
-
-            self.send_text("Not Found", code=404)
+            with self.scene_request(path):
+                self._dispatch_post(path)
         except TileDownloadBusy as exc:
             self.send_json(
                 {
@@ -684,6 +758,39 @@ class RequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
             self.send_json({"ok": False, "error": "Internal server error"}, code=500)
+
+    def _dispatch_post(self, path: str) -> None:
+        if path == "/api/rt/scene-selection":
+            payload = self.read_json_body()
+            tile_ids = payload.get("tile_ids", [])
+            self.send_json(self.app_state.rt_runtime.request_scene_selection(tile_ids))
+            return
+
+        if FEATURE_ROUTES.dispatch("POST", path, self):
+            return
+
+        if path.startswith("/api/scene/tile-downloads/") and path.endswith("/cancel"):
+            job_id = path.removeprefix("/api/scene/tile-downloads/").removesuffix("/cancel")
+            job = self.app_state.tile_download_job_manager.cancel_job(job_id)
+            if job is None:
+                self.send_text("Unknown job id", code=404)
+                return
+            self.send_json(job.to_status_dict())
+            return
+
+        if path == "/api/scene/tile-downloads":
+            payload = self.read_json_body()
+            manifest = getattr(self.app_state, "manifest", None)
+            if not allows_tile_downloads(getattr(manifest, "metadata", {})):
+                raise ValueError("Incremental tile downloads are disabled for this scene")
+            tile_id = normalize_tile_id(str(payload.get("tile_id", ""))).internal
+            if is_open3dhk_download_base_url(config.MAP_DOWNLOAD_BASE_URL) and not open3dhk_tile_is_downloadable(tile_id):
+                raise ValueError(f"No Open3D HK download is available for tile {tile_id}")
+            job = self.app_state.tile_download_job_manager.create_job(tile_id)
+            self.send_json({"ok": True, "job_id": job.job_id, "status": job.status, "tile_id": tile_id})
+            return
+
+        self.send_text("Not Found", code=404)
 
 
 class ThreadingHTTPServer(_ThreadingHTTPServer):

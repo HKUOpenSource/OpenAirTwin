@@ -150,6 +150,10 @@ class RadarJobManager:
             self._cleanup_locked(time.time())
         return job
 
+    def has_active_jobs(self) -> bool:
+        with self._lock:
+            return any(job.status in _ACTIVE_STATUSES for job in self._jobs.values())
+
     def get_job(self, job_id: str) -> RadarJob | None:
         with self._lock:
             self._cleanup_locked(time.time())
