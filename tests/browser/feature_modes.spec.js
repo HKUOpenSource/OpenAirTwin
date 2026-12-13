@@ -313,6 +313,7 @@ test("feature transports, controls, results drawer and scene layers work end-to-
   await openDeterministicApp(page);
   await enableRealViewer(page);
   await configureMainDeviceFixture(page);
+  await expect(page.getByTestId("top-workspace-bar").getByLabel("Basemap")).toHaveCount(0);
 
   const inspector = page.getByTestId("left-inspector");
   const drawer = page.getByTestId("right-analysis-drawer");

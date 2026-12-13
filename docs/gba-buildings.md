@@ -380,6 +380,13 @@ The entry map uses the generated scene's `coverage.json` and
   `--country-codes`;
 - the 3D viewer adds a decorative OpenFreeMap basemap under the selected tiles.
 
+Use **Basemap** beside the FPS indicator in the 3D toolbar to show or hide
+the map and its attribution. On narrow screens, use the layers icon in the
+same spot. The switch starts on. The browser remembers the setting for each
+scene on this server. While hidden, new selections defer their 3D snapshot
+until you turn the map back on. The **Map** button still opens the 2D tile
+selector. The original Hong Kong terrain has no flat map overlay or switch.
+
 The basemap underlay lives in its own Three.js group. It is never ray-cast,
 never included in scene bounds or performance estimates, and never sent to
 Sionna RT. The underlay uses the tile corners and local bounds, including for

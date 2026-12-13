@@ -329,7 +329,7 @@ test("generated coverage failure stays isolated and reloads the same scene", asy
   expect(hkRequests).toEqual([]);
 });
 
-test("a sparse ten-to-one selection maps the cropped snapshot to tile corners", async ({ page }) => {
+async function installFlatScene(page, { beforeSnapshot } = {}) {
   const tiles = [0, 9].map((i) => {
     const west = i / 100;
     const east = (i + 1) / 100;
@@ -343,20 +343,53 @@ test("a sparse ten-to-one selection maps the cropped snapshot to tile corners", 
   });
   const ids = tiles.map((tile) => tile.id);
   const scene = { scene_id: "strip", source_format: "geojson", default_tile_ids: ids };
-  await page.route("https://tiles.openfreemap.org/styles/*", (route) =>
-    route.fulfill({ json: { version: 8, sources: {}, layers: [fixtureStyle.layers[0]] } }),
-  );
+  const requests = { snapshots: 0, selections: [] };
+  await page.route("https://tiles.openfreemap.org/styles/*", async (route) => {
+    if (route.request().url().endsWith("/bright")) {
+      requests.snapshots += 1;
+      await beforeSnapshot?.();
+    }
+    await route.fulfill({ json: { version: 8, sources: {}, layers: [fixtureStyle.layers[0]] } });
+  });
   await page.route("**/api/scene/manifest", (route) => route.fulfill({
     json: { scene_id: scene.scene_id, scene, tiles, bundles: [], meshes: [], integrity: {} },
   }));
   await page.route("**/api/scene/coverage", (route) =>
     route.fulfill({ json: { scene_id: scene.scene_id, tiles } }),
   );
-  await page.route("**/api/rt/scene-selection", (route) => route.fulfill({
-    json: { ok: true, status: "ready", generation: 1, selected_tile_ids: ids, active_tile_ids: ids },
-  }));
+  await page.route("**/api/rt/scene-selection", (route) => {
+    const selected = route.request().postDataJSON().tile_ids;
+    requests.selections.push(selected);
+    return route.fulfill({
+      json: { ok: true, status: "ready", generation: 1, selected_tile_ids: selected, active_tile_ids: selected },
+    });
+  });
+  return { requests, scene, ids };
+}
+
+async function enterFlatScene(page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Load Selected Tiles" }).click();
+  await expect(page.getByTestId("top-workspace-bar")).toBeVisible();
+}
+
+async function mapLayer(page) {
+  return page.evaluate(async () => {
+    const { viewerRef } = await import("/js/app_state.js?v=20260723-radar-shared-groups");
+    const viewer = viewerRef.current;
+    const mesh = viewer.basemap.planes[0]?.mesh;
+    return {
+      visible: viewer.getBasemapActive(),
+      count: viewer.basemap.group.children.length,
+      texture: mesh?.material.map.uuid,
+      west: mesh?.geometry.attributes.position.getX(0),
+    };
+  });
+}
+
+test("a sparse ten-to-one selection maps the cropped snapshot to tile corners", async ({ page }) => {
+  await installFlatScene(page);
+  await enterFlatScene(page);
   await expect.poll(() => page.evaluate(async () => {
     const { viewerRef } = await import("/js/app_state.js?v=20260723-radar-shared-groups");
     const mesh = viewerRef.current?.basemap?.planes?.[0]?.mesh;
@@ -375,4 +408,94 @@ test("a sparse ten-to-one selection maps the cropped snapshot to tile corners", 
     u: [0, 1, 1, 0, 9, 10, 10, 9],
     v: [1, 1, 0, 0, 1, 1, 0, 0],
   });
+});
+
+test("Basemap hides only the 3D layer and reuses the texture across modes and screen sizes", async ({ page }) => {
+  const { requests } = await installFlatScene(page);
+  await enterFlatScene(page);
+  const toggle = page.getByRole("switch", { name: "Basemap" });
+  const attribution = page.locator(".viewerBasemapAttribution");
+  await expect(toggle).toBeChecked();
+  await expect(attribution).toBeVisible();
+  const initial = await mapLayer(page);
+  expect(initial).toMatchObject({ visible: true, count: 1, west: 0 });
+  await page.getByText("Basemap", { exact: true }).click();
+  await expect(toggle).not.toBeChecked();
+  await expect(attribution).toBeHidden();
+  await page.getByRole("radio", { name: "Radio Map", exact: true }).click();
+  expect(await mapLayer(page)).toEqual({ ...initial, visible: false });
+
+  await page.setViewportSize({ width: 768, height: 700 });
+  const compact = page.getByRole("button", { name: "Basemap", exact: true });
+  await expect(compact).toBeInViewport({ ratio: 1 });
+  await expect(compact).toHaveAttribute("aria-pressed", "false");
+  await page.setViewportSize({ width: 375, height: 740 });
+  await expect(compact).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("radio", { name: "Radar", exact: true })).toBeInViewport({ ratio: 1 });
+  await compact.click();
+  await expect(compact).toHaveAttribute("aria-pressed", "true");
+  await expect(attribution).toBeVisible();
+  expect(await mapLayer(page)).toEqual(initial);
+  expect(requests.snapshots).toBe(1);
+  expect(requests.selections).toHaveLength(1);
+});
+
+test("a hidden scene remembers the latest tiles and defers its snapshot until enabled", async ({ page }) => {
+  const { requests, scene, ids } = await installFlatScene(page);
+  await enterFlatScene(page);
+  const toggle = page.getByRole("switch", { name: "Basemap" });
+  await expect(page.locator(".viewerBasemapAttribution")).toBeVisible();
+  await toggle.press("Space");
+  await expect(toggle).not.toBeChecked();
+  await page.reload();
+  await page.getByRole("button", { name: "Load Selected Tiles" }).click();
+  await expect(toggle).not.toBeChecked();
+  expect(await mapLayer(page)).toMatchObject({ count: 0, visible: false });
+  await page.getByRole("button", { name: /^Map \d/ }).click();
+  await expect(page.locator("#entryScreen")).toBeVisible();
+  const tilePoint = await page.evaluate(async (id) => {
+    const { entryMap } = await import("/js/app_state.js?v=20260723-radar-shared-groups");
+    const center = entryMap.tilesById.get(id).layer.getBounds().getCenter();
+    entryMap.map.setView(center, 14, { animate: false });
+    const point = entryMap.map.latLngToContainerPoint(center);
+    const bounds = entryMap.map.getContainer().getBoundingClientRect();
+    return { x: bounds.x + point.x, y: bounds.y + point.y };
+  }, ids[0]);
+  await page.mouse.click(tilePoint.x, tilePoint.y);
+  await page.getByRole("button", { name: "Apply Tile Selection" }).click();
+  await expect(toggle).not.toBeChecked();
+  expect(requests.selections.at(-1)).toEqual([ids[1]]);
+  expect(requests.snapshots).toBe(1);
+  await toggle.press("Space");
+  await expect(page.locator(".viewerBasemapAttribution")).toBeVisible();
+  expect(await mapLayer(page)).toMatchObject({ count: 1, visible: true, west: 9000 });
+  expect(requests.snapshots).toBe(2);
+  await toggle.press("Space");
+  scene.scene_id = "different-scene";
+  await enterFlatScene(page);
+  await expect(toggle).toBeChecked();
+  await expect(page.locator(".viewerBasemapAttribution")).toBeVisible();
+  expect(requests.snapshots).toBe(3);
+});
+
+test("a pending snapshot cannot undo a toggle or start a duplicate request", async ({ page }) => {
+  let release;
+  const paused = new Promise((resolve) => { release = resolve; });
+  const { requests } = await installFlatScene(page, { beforeSnapshot: () => paused });
+  const toggle = page.getByRole("switch", { name: "Basemap" });
+  try {
+    await enterFlatScene(page);
+    await expect.poll(() => requests.snapshots).toBe(1);
+    await toggle.press("Space");
+    await toggle.press("Space");
+    await toggle.press("Space");
+    await expect(toggle).not.toBeChecked();
+  } finally {
+    release();
+  }
+  await expect.poll(() => mapLayer(page)).toMatchObject({ visible: false, count: 1 });
+  await expect(page.locator(".viewerBasemapAttribution")).toBeHidden();
+  await toggle.press("Space");
+  await expect(page.locator(".viewerBasemapAttribution")).toBeVisible();
+  expect(requests.snapshots).toBe(1);
 });

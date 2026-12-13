@@ -71,7 +71,7 @@ export class ViewerBasemap {
     this.group.name = "viewer-basemap";
     this.group.renderOrder = 1;
     this.scene.add(this.group);
-    this.generation = 0;
+    this.selection = null;
     this.planes = [];
     this.active = false;
     this.attribution = null;
@@ -96,17 +96,25 @@ export class ViewerBasemap {
     return this.attribution;
   }
 
+  setVisible(visible) {
+    this.group.visible = Boolean(visible);
+    this.#syncAttribution();
+    if (this.group.visible) {
+      this.#ensurePlanes();
+    }
+  }
+
   setAttributionVisible(visible) {
     this.attributionVisible = Boolean(visible);
     this.#syncAttribution();
   }
 
   #syncAttribution() {
-    const shouldShow = this.attributionVisible;
+    const shouldShow = this.attributionVisible && this.group.visible && this.active;
     if (!shouldShow && !this.attribution) {
       return;
     }
-    this.#ensureAttribution().classList.toggle("hidden", !shouldShow || !this.active);
+    this.#ensureAttribution().classList.toggle("hidden", !shouldShow);
   }
 
   #clearPlanes() {
@@ -120,13 +128,13 @@ export class ViewerBasemap {
   }
 
   clear() {
-    this.generation += 1;
+    this.selection = null;
     this.#clearPlanes();
     this.active = false;
     this.#syncAttribution();
   }
 
-  async #snapshot(bounds) {
+  async #snapshot(bounds, selection) {
     const key = [
       bounds.west.toFixed(6),
       bounds.east.toFixed(6),
@@ -138,12 +146,14 @@ export class ViewerBasemap {
       return cached;
     }
     const {renderBasemapSnapshot} = await import("/@oat/runtime/entry-basemap.ts");
+    if (selection !== this.selection) return null;
     const snapshot = await renderBasemapSnapshot({
       style: BASEMAP_STYLE,
       bounds,
       maxSize: SNAPSHOT_MAX_SIZE,
       applyEntryStyle: false,
     });
+    if (selection !== this.selection) return null;
     this.snapshotCache.set(key, snapshot);
     while (this.snapshotCache.size > 4) {
       const oldest = this.snapshotCache.keys().next().value;
@@ -154,11 +164,29 @@ export class ViewerBasemap {
   }
 
   async update({tileIds = [], coverageTiles = []} = {}) {
-    const generation = ++this.generation;
-    this.#clearPlanes();
-    this.active = false;
-    this.#syncAttribution();
+    const previous = this.selection;
+    if (!previous || previous.coverageTiles !== coverageTiles || previous.tileIds.length !== tileIds.length
+        || tileIds.some((id, i) => previous.tileIds[i] !== id)) {
+      this.clear();
+      this.selection = {tileIds: [...tileIds], coverageTiles, pending: null};
+    }
+    return this.#ensurePlanes();
+  }
 
+  #ensurePlanes() {
+    const selection = this.selection;
+    if (!selection || !this.group.visible) return false;
+    if (this.active) return true;
+    // A toggle keeps the same snapshot and texture. A new selection owns a
+    // separate promise so an older completion cannot change the current map.
+    selection.pending ??= this.#buildPlanes(selection).finally(() => {
+      selection.pending = null;
+    });
+    return selection.pending;
+  }
+
+  async #buildPlanes(selection) {
+    const {tileIds, coverageTiles} = selection;
     const coverageById = new Map(
       (Array.isArray(coverageTiles) ? coverageTiles : [])
         .filter((tile) => tile?.id)
@@ -192,14 +220,11 @@ export class ViewerBasemap {
 
     let snapshot = null;
     try {
-      snapshot = await this.#snapshot(wgs84Union);
+      snapshot = await this.#snapshot(wgs84Union, selection);
     } catch (error) {
       console.warn("3D basemap snapshot unavailable", error);
     }
-    if (generation !== this.generation) {
-      return false;
-    }
-    if (!snapshot) {
+    if (!snapshot || selection !== this.selection) {
       return false;
     }
 

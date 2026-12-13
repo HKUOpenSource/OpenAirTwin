@@ -12,9 +12,11 @@ import {
 } from "@astryxdesign/core/SegmentedControl";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
+import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
   Activity,
   Download,
+  Layers,
   Map as MapIcon,
   PanelLeft,
   PanelRight,
@@ -42,6 +44,49 @@ const MODE_OPTIONS: readonly {
   { id: "deepmimo", label: "DeepMIMO" },
   { id: "radar", label: "Radar" },
 ];
+
+function BasemapControl({ visible }: { readonly visible: boolean }) {
+  const dispatch = useUiCommand();
+  function setVisible(checked: boolean) {
+    void dispatch({
+      name: "performance.basemap.toggle",
+      payload: { checked },
+    });
+  }
+
+  return (
+    <>
+      <div className="oat-basemap-switch">
+        <Tooltip
+          content="Show or hide the map beneath buildings"
+          placement="below"
+          hasHoverIndication={false}
+        >
+          <Switch
+            label="Basemap"
+            labelPosition="start"
+            size="sm"
+            value={visible}
+            onChange={setVisible}
+          />
+        </Tooltip>
+      </div>
+      <div className="oat-basemap-compact">
+        <IconButton
+          label="Basemap"
+          aria-pressed={visible}
+          tooltip={visible ? "Hide basemap" : "Show basemap"}
+          size="sm"
+          variant={visible ? "primary" : "ghost"}
+          icon={<Layers size={15} />}
+          onClick={() => {
+            setVisible(!visible);
+          }}
+        />
+      </div>
+    </>
+  );
+}
 
 export function TopWorkspaceBar({
   shell,
@@ -189,6 +234,11 @@ export function TopWorkspaceBar({
               }
             />
           </Popover>
+        ) : null}
+
+        {shell.performance.visible &&
+        shell.performance.basemapVisible !== null ? (
+          <BasemapControl visible={shell.performance.basemapVisible} />
         ) : null}
 
         {shell.performance.visible ? (

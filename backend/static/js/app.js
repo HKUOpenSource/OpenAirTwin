@@ -216,6 +216,9 @@ async function handleAppShellCommand(command) {
     performancePanel.syncPerformanceUi();
     return;
   }
+  if (command.name === "performance.basemap.toggle") {
+    return performancePanel.setBasemapVisibility(payload.checked);
+  }
   if (command.name === "performance.lightMaterials.toggle") {
     state.performance.lightweightMaterials = Boolean(payload.checked);
     currentViewer().setLightweightMaterials(state.performance.lightweightMaterials);

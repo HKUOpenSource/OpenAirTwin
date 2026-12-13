@@ -12,6 +12,34 @@ export function createPerformancePanelController(context) {
   const {state, viewerRef} = context;
   const shellStore = context.featureServices.shellUi;
   const getViewer = () => viewerRef.current;
+  let basemapKey = null;
+
+  function restoreBasemapVisibility(manifest) {
+    const scene = manifest.scene || {};
+    const supported = scene.basemap_underlay ?? scene.capabilities?.basemap_underlay
+      ?? scene.source_format === "geojson";
+    if (!supported || scene.provider === "open3dhk") return null;
+    basemapKey = `openairtwin.basemap.${manifest.scene_id}`;
+    try {
+      return localStorage.getItem(basemapKey) !== "off";
+    } catch {
+      return true;
+    }
+  }
+
+  function setBasemapVisibility(visible) {
+    if (state.performance.basemapVisible === null) return;
+    const enabled = Boolean(visible);
+    state.performance.basemapVisible = enabled;
+    getViewer().setBasemapVisible(enabled);
+    syncPerformanceUi();
+    try {
+      if (enabled) localStorage.removeItem(basemapKey);
+      else localStorage.setItem(basemapKey, "off");
+    } catch {
+      // The session preference still works when browser storage is blocked.
+    }
+  }
 
   function performanceCategoryVisible(category) {
     return state.performance.categoryVisibility.get(category) !== false;
@@ -20,6 +48,9 @@ export function createPerformancePanelController(context) {
   function applyPerformanceSettingsToViewer() {
     getViewer().setPerformanceMode(state.performance.mode);
     getViewer().setLightweightMaterials(state.performance.lightweightMaterials);
+    if (state.performance.basemapVisible !== null) {
+      getViewer().setBasemapVisible(state.performance.basemapVisible);
+    }
     for (const category of state.performance.categories) {
       getViewer().setCategoryVisible(category.name, performanceCategoryVisible(category.name));
     }
@@ -88,6 +119,7 @@ export function createPerformancePanelController(context) {
   }
 
   function populatePerformanceControls(manifest) {
+    state.performance.basemapVisible = restoreBasemapVisibility(manifest);
     state.performance.categories = buildPerformanceCategories(manifest);
     for (const category of state.performance.categories) {
       if (!state.performance.categoryVisibility.has(category.name)) {
@@ -122,6 +154,7 @@ export function createPerformancePanelController(context) {
         visible,
         mode: state.performance.mode,
         lightweightMaterials: Boolean(state.performance.lightweightMaterials),
+        basemapVisible: state.performance.basemapVisible,
         fps: fpsText,
         dpr: dprText,
         drawCalls: formatCompactCount(stats.renderCalls, 0),
@@ -137,6 +170,7 @@ export function createPerformancePanelController(context) {
   return {
     applyPerformanceSettingsToViewer,
     populatePerformanceControls,
+    setBasemapVisibility,
     setCategoryVisibility,
     showAllCategories() {
       setAllCategoryVisibility(true);

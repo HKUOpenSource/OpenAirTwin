@@ -13,6 +13,8 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 - Added on-demand GlobalBuildingAtlas imports via Source Cooperative with
   a separate index and download estimate. Full official downloads remain
   available for offline reuse.
+- Added a per-scene Basemap toggle to the 3D toolbar for flat generated
+  scenes. Hidden maps skip snapshot requests when entering or reselecting tiles.
 - Added scene sizes and a 30-second undo window for Explorer deletions.
   Imported GBA scenes can be hidden and shown again without changing files.
 - Added scene search, sorting, display names, geographic details and a storage

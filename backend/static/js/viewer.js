@@ -506,12 +506,16 @@ export class Viewer {
     this.basemap?.clear?.();
   }
 
+  setBasemapVisible(visible) {
+    this.basemap?.setVisible(visible);
+  }
+
   setBasemapAttributionVisible(visible) {
     this.basemap?.setAttributionVisible?.(Boolean(visible));
   }
 
   getBasemapActive() {
-    return Boolean(this.basemap?.active);
+    return Boolean(this.basemap?.active && this.basemap.group.visible);
   }
 
   getLoadedCategoryStats() {
