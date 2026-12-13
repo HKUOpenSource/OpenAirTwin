@@ -20,7 +20,12 @@ def select_checks(paths: list[str], *, full: bool = False) -> dict[str, bool]:
         if (
             path.startswith(("requirements", "scene/"))
             or (path.startswith("backend/") and not path.startswith("backend/static/"))
-            or path in {"install.py", "tests/test_real_runtime.py"}
+            or path in {
+                "install.py",
+                "tests/test_real_runtime.py",
+                "tests/test_gba_geometry.py",
+                "tests/test_gba_integration.py",
+            }
         ):
             checks["runtime"] = True
         if (

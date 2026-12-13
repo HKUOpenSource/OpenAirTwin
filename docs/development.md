@@ -123,10 +123,14 @@ Unless deliberately versioning a public contract, preserve:
 Pull requests run Workbench quality checks, unit tests, verified production build checks, the Python suite, and core browser behavior tests. `tools/ci_scope.py` selects optional jobs based on changed files:
 
 - Website or docs changes build and verify `website/`.
-- Backend or requirement changes trigger real Sionna RT CPU smoke tests.
+- Changes to the Python backend, scene data, installer, Python requirements or
+  runtime test files trigger Sionna RT CPU smoke tests. The same job checks
+  GBA courtyard visibility, facade reflections, stepped roofs and cross-tile
+  outdoor receiver export.
 - Dependency/license changes trigger `pip-audit`, `npm audit`, and SPDX license audits.
-- Installer, packaging, or build tool changes run reproducible archive smoke checks and browser soak tests.
-- Pushes to `master` and manual/scheduled workflows run the full matrix.
+- Installer, packaging or build tool changes run reproducible archive smoke checks.
+- Pushes to `master` and manual or scheduled workflows run the full matrix.
+  Manual and scheduled runs also enable browser soak tests.
 
 ### Commands
 
@@ -135,8 +139,10 @@ Pull requests run Workbench quality checks, unit tests, verified production buil
 ./.venv/bin/python -m pytest -q tests/
 ./.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 
-# Real Sionna RT CPU smoke suite (requires full runtime dependencies + LLVM)
-OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m unittest discover -s tests -p 'test_real_runtime.py' -v
+# CPU smoke tests with the full runtime, LLVM and the pinned pytest runner
+./.venv/bin/python -m pip install -r requirements.txt -c requirements-test.txt pytest
+CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m unittest discover -s tests -p 'test_real_runtime.py' -v
+CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest -v tests/test_gba_geometry.py tests/test_gba_integration.py -k "_cpu"
 
 # Workbench lint, typecheck, unit tests & production build
 npm --prefix workbench test

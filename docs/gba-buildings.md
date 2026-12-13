@@ -609,12 +609,12 @@ still consume memory. Use `--max-buildings` for a smaller trial.
 ## Local checks
 
 With the test dependencies installed, run the synthetic import and selection
-tests from the repository root. The optional CPU test also needs the full
-runtime and LLVM.
+tests from the repository root. The five GBA CPU cases in the real runtime
+CI job also require the full runtime and LLVM.
 
 ```bash
 ./.venv/bin/python -m pytest tests/test_gba_source.py tests/test_geojson_buildings.py tests/test_gba_integration.py tests/test_gba_geometry.py tests/test_lod1_quality.py tests/test_scene_explorer.py tests/test_gba_parquet.py
-CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest tests/test_gba_integration.py tests/test_gba_geometry.py -k "outdoor_export_cpu or occlusion_cpu or facade_reflection_cpu"
+CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest tests/test_gba_integration.py tests/test_gba_geometry.py -k "_cpu"
 ```
 
 ## Limitations
