@@ -7,20 +7,37 @@ async function openExplorer(page) {
     active: "home",
     scenes: [
       {key: "home", label: "Hong Kong", provider: "open3dhk"},
-      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, tiles: 4, generation: "v1", removal: "delete", size_bytes: 1048576},
-      {key: "import", label: "Futian", provider: "globalbuildingatlas", buildings: 28521, tiles: 36, generation: "v2", removal: "hide", size_bytes: 100000000},
+      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, tiles: 4, generation: "v1", can_rename: true, bounds: [2.34, 48.85, 2.36, 48.87], source_tiles: ["e000_n50_e005_n45"], odbl: true, removal: "delete", size_bytes: 1048576},
+      {key: "import", label: "Futian", provider: "globalbuildingatlas", buildings: 28521, tiles: 36, generation: "v2", can_rename: true, removal: "hide", size_bytes: 100000000},
     ],
     job: null,
     removed: [],
   };
   const removed = new Map();
+  const storage = {
+    disk_bytes: 100 * 1024 ** 3, free_bytes: 30 * 1024 ** 3, cache_bytes: 2 * 1024 ** 3,
+    scenes_bytes: 104857600, pending_bytes: 0, unused_bytes: 256 * 1024 ** 2,
+    unused_files: 3, partial_bytes: 8 * 1024 ** 2, revision: "r1", version: "local", blocked: false,
+  };
   await page.route("https://tiles.openfreemap.org/**", route => route.abort());
   await page.route("**/api/explorer**", route => {
     const request = route.request();
     const action = new URL(request.url()).pathname.split("/").pop();
     if (action === "explorer") return route.fulfill({json: state});
+    if (action === "storage") return route.fulfill({json: storage});
     expect(request.headers()["x-oat-explorer"]).toBe("1");
     calls.push([action, request.postDataJSON()]);
+    if (action === "clear-cache") {
+      storage.cleared_bytes = storage.unused_bytes;
+      storage.cache_bytes -= storage.unused_bytes;
+      storage.unused_bytes = storage.unused_files = 0;
+      return route.fulfill({json: storage});
+    }
+    if (action === "rename") {
+      const {key, label} = request.postDataJSON();
+      state.scenes.find(item => item.key === key).label = label;
+      return route.fulfill({json: {...state, token: null}});
+    }
     if (action === "delete" || action === "hide") {
       const {key} = request.postDataJSON();
       const scene = state.scenes.find(item => item.key === key);
@@ -194,4 +211,61 @@ test("a server conflict keeps the scene and shows the reason", async ({page}) =>
   await expect(page.getByText("Scene in use or unavailable. Try again later.")).toBeVisible();
   await expect(manage).toBeEnabled();
   await expect(page.getByRole("button", {name: "Undo"})).toHaveCount(0);
+});
+
+test("library search, sorting, details and rename preserve the active scene", async ({page}) => {
+  const calls = await openExplorer(page);
+  await page.getByRole("tab", {name: "My scenes"}).click();
+  const filter = page.getByPlaceholder("Search scenes");
+  await filter.fill("unknown");
+  await expect(page.getByText("No matching scenes")).toBeVisible();
+  await page.getByRole("button", {name:"Clear search", exact:true}).click();
+  await page.getByRole("button", {name:/Sort scenes/}).click();
+  await page.getByText("Largest first", {exact:true}).click();
+  await expect(page.getByRole("button", {name:/^Manage /}).first()).toHaveAccessibleName("Manage Futian");
+  await filter.fill("E000_N50");
+  await expect(page.getByRole("button",{name:"Manage Futian"})).toHaveCount(0);
+  await page.getByRole("button", {name:"Manage Paris"}).click();
+  await page.getByText("Scene details", {exact:true}).click();
+  await expect(page.getByText("48.86000, 2.35000")).toBeVisible();
+  await expect(page.getByText("48.85000, 2.34000")).toBeVisible();
+  await expect(page.getByText("e000_n50_e005_n45")).toBeVisible();
+  await page.getByRole("button", {name:"Rename",exact:true}).click();
+  const input = page.getByLabel("Scene name", {exact:true});
+  await input.fill("   ");
+  const save = page.getByRole("button", {name:"Save",exact:true});
+  await expect(save).toBeDisabled();
+  await input.fill("a".repeat(81));
+  await expect(save).toBeDisabled();
+  await input.fill(" Paris nord ");
+  await save.click();
+  await expect(page.getByRole("button", {name:"Manage Paris nord"})).toBeVisible();
+  await expect(page.getByText("Active", {exact:true})).toBeVisible();
+  await filter.fill("NORD");
+  await expect(page.getByText("Paris nord", {exact:true})).toBeVisible();
+  expect(calls).toEqual([["rename", {
+    key:"paris", generation:"v1", previous:"Paris · GlobalBuildingAtlas", label:"Paris nord", version:"local",
+  }]]);
+});
+
+test("storage previews cache cleanup and requires explicit confirmation on mobile", async ({page}) => {
+  await page.setViewportSize({width: 375, height: 740});
+  const calls = await openExplorer(page);
+  await page.getByRole("tab", {name:"My scenes"}).click();
+  await page.getByRole("button", {name:"Storage",exact:true}).click();
+  await expect(page.getByText("256.0 MiB", {exact:true})).toBeVisible();
+  await expect(page.getByText("Includes 8.0 MiB of unfinished downloads.")).toBeVisible();
+  const clear = page.getByRole("button", {name:"Clear unused cache"});
+  await clear.click();
+  const cancel = page.getByRole("button", {name:"Cancel",exact:true});
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  expect(calls).toEqual([]);
+  await clear.click();
+  await page.getByRole("button", {name:"Clear cache",exact:true}).click();
+  await expect(page.getByText("256.0 MiB cleared")).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  await page.getByRole("button", {name:"Back to scenes"}).click();
+  await expect(page.getByRole("button", {name:"Manage Paris"})).toBeVisible();
+  expect(calls).toEqual([["clear-cache", {version:"local",revision:"r1"}]]);
 });

@@ -68,6 +68,22 @@ Reload other tabs before continuing there. Stale requests from the old
 workspace are rejected. To keep two workspaces active, run separate servers
 with distinct ports and generated directories.
 
+### Finding and naming scenes
+
+**My scenes** searches the local library by name, provider or GBA source tile
+ID. Use the sort button to order by name, file size or building count. The
+default order puts the most recently prepared scene first.
+
+Open **… → Scene details** to see the source, size, tile counts and, when
+available, the selected area on the map. Coordinates are displayed as WGS84
+latitude and longitude. Select the active row to see its details without
+switching scenes.
+
+**Rename** saves a display name for this generation in the local library.
+It applies to all clients sharing the library, survives restarts and undo,
+and leaves imported files, geographic bounds and scene IDs unchanged.
+The startup scene keeps its original name.
+
 ### Removing and restoring scenes
 
 In **My scenes**, use the **…** menu beside a scene. The size shown is the
@@ -90,6 +106,28 @@ to 30 seconds to reflect changes.
 The server refuses deletion if the scene has changed since the list was
 loaded or contains symbolic links or unrelated files. Refresh **My scenes**
 and check the directory before retrying.
+
+### Managing storage
+
+Open **My scenes → Storage** to see free space on the generated directory's
+volume, the size of scene files (including hidden imports), pending deletions
+and the download cache. File totals use logical sizes. Free space can change
+by a different amount on volumes with compression or shared file blocks.
+
+**Clear unused cache** previews the amount eligible for removal. The
+confirmation also calls out unfinished downloads. Clearing is permanent.
+A later import may need to download these files again.
+
+- A local scene, hidden import or pending deletion protects its source tiles.
+  The Explorer recognizes official tile downloads, their partial files and
+  validators, and merged files named for Explorer scenes. The tile index,
+  unrelated files and symbolic links are kept.
+- Cleanup checks the reviewed files again and refuses stale requests. Wait for
+  any active import to finish, then refresh storage. Affected area estimates
+  must be reviewed again before preparing a scene.
+- The reference check covers the local library and startup scene. If a
+  separate project or an older server uses the same cache, stop its downloads
+  and keep any source data needed for offline rebuilding before cleanup.
 
 ## Official Data Source
 

@@ -1406,7 +1406,19 @@
     overscroll-behavior: contain;
   }
   .oat-world-scroll[data-page="library"] {
-    padding-block: 8px;
+    padding-block: 12px;
+    gap: 12px;
+  }
+  .oat-library-filter {
+    align-items: center;
+  }
+  .oat-library-storage {
+    display: grid;
+    gap: 8px;
+    margin-top: auto;
+  }
+  .oat-library-storage > button {
+    justify-self: start;
   }
   .oat-world-scroll > * {
     flex-shrink: 0;

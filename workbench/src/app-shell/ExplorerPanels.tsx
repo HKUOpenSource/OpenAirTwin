@@ -9,14 +9,7 @@ import { Divider } from "@astryxdesign/core/Divider";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { Text } from "@astryxdesign/core/Text";
-import {
-  Building2,
-  ChevronRight,
-  Layers,
-  MapPin,
-  Trash2,
-  EyeOff,
-} from "lucide-react";
+import { Building2, Info, Layers, MapPin, Trash2, EyeOff } from "lucide-react";
 import {
   displaySize,
   sceneName,
@@ -40,109 +33,128 @@ function sceneDetails(scene: Scene) {
 
 export function SceneList({
   library,
+  scenes,
   choose,
   disabled,
   manage,
+  inspect,
+  rename,
 }: {
   library: Library;
+  scenes: Scene[];
   disabled: boolean;
   manage: (scene: Scene) => void;
   choose: (scene: Scene) => void;
+  inspect: (scene: Scene) => void;
+  rename: (scene: Scene) => void;
 }) {
   const [pending, setPending] = useState<Scene | null>(null);
   const deleting = pending?.removal === "delete";
   const readyKey = library.job?.status === "ready" ? library.job.key : null;
-  // Keep a just-prepared scene visible even in a long library.
-  const scenes = readyKey
-    ? library.scenes.toSorted(
-        (a, b) => Number(b.key === readyKey) - Number(a.key === readyKey),
-      )
-    : library.scenes;
   return (
     <>
       <List hasDividers density="spacious" edge="outset">
         {scenes.map((scene) => {
           const active = scene.key === library.active;
-          const ready = scene.key === readyKey;
           const name = sceneName(scene);
-          const content = {
-            label: (
-              <Text type="body" weight="semibold" maxLines={2}>
-                {name}
-              </Text>
-            ),
-            description: (
-              <span className="oat-world-scene-info">
-                {sceneDetails(scene)}
-                {scene.size_bytes != null ? (
-                  <span>{displaySize(scene.size_bytes)}</span>
-                ) : null}
-              </span>
-            ),
-            startContent: (
-              <span className="oat-world-icon">
-                {scene.provider === "open3dhk" ? (
-                  <Building2 size={18} />
-                ) : (
-                  <Layers size={18} />
-                )}
-              </span>
-            ),
-          };
-          return active ? (
+          const menu = [
+            ...(!active
+              ? [
+                  {
+                    label: "Open scene",
+                    onClick: () => {
+                      choose(scene);
+                    },
+                  },
+                ]
+              : []),
+            {
+              label: "Scene details",
+              onClick: () => {
+                inspect(scene);
+              },
+            },
+            ...(scene.can_rename
+              ? [
+                  {
+                    label: "Rename",
+                    onClick: () => {
+                      rename(scene);
+                    },
+                  },
+                ]
+              : []),
+          ];
+          const remove = scene.removal === "delete";
+          return (
             <ListItem
               key={scene.key}
-              {...content}
-              endContent={<Badge label="Active" variant="success" />}
-            />
-          ) : (
-            <ListItem
-              key={scene.key}
-              {...content}
-              aria-label={"Open " + name}
+              label={
+                <Text type="body" weight="semibold" maxLines={2}>
+                  {name}
+                </Text>
+              }
+              description={
+                <span className="oat-world-scene-info">
+                  {sceneDetails(scene)}
+                  {scene.size_bytes != null ? (
+                    <span>{displaySize(scene.size_bytes)}</span>
+                  ) : null}
+                </span>
+              }
+              startContent={
+                <span className="oat-world-icon">
+                  {scene.provider === "open3dhk" ? (
+                    <Building2 size={18} />
+                  ) : (
+                    <Layers size={18} />
+                  )}
+                </span>
+              }
+              aria-label={(active ? "Details for " : "Open ") + name}
               isDisabled={disabled}
               onClick={() => {
-                choose(scene);
+                if (active) inspect(scene);
+                else choose(scene);
               }}
               endContent={
                 <span className="oat-world-line">
-                  {ready ? <Badge label="Ready" variant="info" /> : null}
-                  {scene.removal ? (
+                  {active ? (
+                    <Badge label="Active" variant="success" />
+                  ) : scene.key === readyKey ? (
+                    <Badge label="Ready" variant="info" />
+                  ) : null}
+                  {active && !scene.can_rename ? (
+                    <Info size={16} />
+                  ) : (
                     <MoreMenu
                       label={"Manage " + name}
                       size="sm"
                       variant="ghost"
                       isDisabled={disabled}
-                      items={[
-                        {
-                          label: "Open scene",
-                          onClick: () => {
-                            choose(scene);
-                          },
-                        },
-                        {
-                          label:
-                            scene.removal === "delete"
-                              ? "Delete scene"
-                              : "Remove from library",
-                          icon:
-                            scene.removal === "delete" ? (
-                              <Trash2 size={16} />
-                            ) : (
-                              <EyeOff size={16} />
-                            ),
-                          variant:
-                            scene.removal === "delete"
-                              ? "destructive"
-                              : "default",
-                          onClick: () => {
-                            setPending(scene);
-                          },
-                        },
-                      ]}
+                      items={
+                        scene.removal
+                          ? [
+                              ...menu,
+                              { type: "divider" },
+                              {
+                                label: remove
+                                  ? "Delete scene"
+                                  : "Remove from library",
+                                icon: remove ? (
+                                  <Trash2 size={16} />
+                                ) : (
+                                  <EyeOff size={16} />
+                                ),
+                                variant: remove ? "destructive" : "default",
+                                onClick: () => {
+                                  setPending(scene);
+                                },
+                              },
+                            ]
+                          : menu
+                      }
                     />
-                  ) : (
-                    <ChevronRight size={16} />
                   )}
                 </span>
               }

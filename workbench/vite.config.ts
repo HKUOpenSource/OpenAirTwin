@@ -296,7 +296,7 @@ export default defineConfig({
             })),
             {
               name: "scene-explorer",
-              test: /src[\\/]app-shell[\\/](?:SceneExplorer|WorldMap|ExplorerPanels|explorer-api)\./,
+              test: /src[\\/]app-shell[\\/](?:SceneExplorer|WorldMap|ExplorerPanels|LibraryPanel|explorer-api)\./,
               priority: 8,
             },
             {

@@ -12,6 +12,8 @@ All notable changes to OpenAirTwin are recorded here. This project follows
   switching between local scenes without restarting the server.
 - Added scene sizes and a 30-second undo window for Explorer deletions.
   Imported GBA scenes can be hidden and shown again without changing files.
+- Added scene search, sorting, display names, geographic details and a storage
+  view with explicit cleanup of unreferenced GlobalBuildingAtlas cache files.
 - Added `backend.tools.import_gba_buildings`, which resolves official
   GlobalBuildingAtlas 5° tiles, downloads the published LoD1 height and polygon
   files directly from the official dataset distribution, caches them locally,

@@ -7,6 +7,10 @@ export interface Scene {
   generation: string | null;
   removal: "delete" | "hide" | null;
   size_bytes: number | null;
+  can_rename: boolean;
+  bounds: Bounds | null;
+  source_tiles: string[] | null;
+  odbl: boolean | null;
   center: [number, number] | null;
   buildings: number | null;
   tiles: number | null;
@@ -27,6 +31,21 @@ export interface Removal {
   token: string;
   label: string;
   remaining_ms: number | null;
+}
+
+export interface StorageSummary {
+  version: string;
+  revision: string;
+  scenes_bytes: number | null;
+  pending_bytes: number | null;
+  cache_bytes: number;
+  free_bytes: number;
+  disk_bytes: number;
+  unused_bytes: number;
+  unused_files: number;
+  partial_bytes: number;
+  blocked: boolean;
+  cleared_bytes?: number;
 }
 
 export interface Library {
@@ -71,11 +90,11 @@ export async function explorer<T>(action = "", body?: object): Promise<T> {
 
 export function displaySize(bytes: number) {
   if (!bytes) return "0 B";
-  const unit = Math.min(3, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const unit = Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024)));
   return (
     (bytes / 1024 ** unit).toFixed(1) +
     " " +
-    String(["B", "KiB", "MiB", "GiB"][unit])
+    String(["B", "KiB", "MiB", "GiB", "TiB"][unit])
   );
 }
 

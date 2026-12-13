@@ -27,11 +27,10 @@ import {
   Corners,
   Preparation,
   ReviewSummary,
-  SceneList,
-  RemovedScenes,
   SearchResults,
   SwitchSummary,
 } from "./ExplorerPanels.tsx";
+import { LibraryPanel, type LibraryView } from "./LibraryPanel.tsx";
 import { WorldMap } from "./WorldMap.tsx";
 import {
   coordinates,
@@ -65,6 +64,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const [library, setLibrary] = useState<Library | null>(null);
   const [latest, setLatest] = useState<string | null>(null);
+  const [libraryView, setLibraryView] = useState<LibraryView>(null);
   const [saved, setSaved] = useState(false);
   const [target, setTarget] = useState<Scene | null>(null);
   const [error, setError] = useState("");
@@ -217,6 +217,29 @@ export default function SceneExplorer({ open, close, report }: Props) {
       Math.max(p[0], first[0]),
     ]);
   }
+  function navigate(view: LibraryView) {
+    setLibraryView(view);
+    setError("");
+    panel.current?.scrollTo({ top: 0 });
+    if (view?.kind === "details") {
+      const { center, bounds } = view.scene;
+      const zoom = bounds
+        ? Math.min(
+            16,
+            Math.max(
+              9,
+              Math.floor(
+                13 - Math.log2(Math.max(1, (bounds[3] - bounds[1]) * 55)),
+              ),
+            ),
+          )
+        : 13;
+      locate(
+        center ? [center[1], center[0]] : [22.32, 114.17],
+        center ? zoom : 10,
+      );
+    }
+  }
   function choose(scene: Scene) {
     setLatest(null);
     setError("");
@@ -287,12 +310,13 @@ export default function SceneExplorer({ open, close, report }: Props) {
       if (!next) return;
       setLibrary((current) => (current ? { ...current, job: next } : current));
       setReview(null);
+      setLibraryView(null);
       setSaved(true);
       setRevision((value) => value + 1);
     });
   }
   function changeLibrary(
-    action: "hide" | "delete" | "restore",
+    action: "hide" | "delete" | "restore" | "rename",
     payload: object,
   ) {
     if (!library) return;
@@ -304,6 +328,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
         );
         setLibrary(next);
         setLatest(next.token);
+        setLibraryView(null);
         setReview(null);
         if (!next.job) report("");
       } finally {
@@ -319,6 +344,14 @@ export default function SceneExplorer({ open, close, report }: Props) {
         key: scene.key,
         generation: scene.generation,
       });
+  }
+  function rename(scene: Scene, name: string) {
+    changeLibrary("rename", {
+      key: scene.key,
+      generation: scene.generation,
+      previous: scene.label,
+      label: name,
+    });
   }
   function restore(item: Removal) {
     changeLibrary("restore", { token: item.token });
@@ -343,6 +376,10 @@ export default function SceneExplorer({ open, close, report }: Props) {
       : review
         ? "review"
         : "edit";
+  const details =
+    page === "library" && libraryView?.kind === "details"
+      ? libraryView.scene
+      : null;
   const inHongKong =
     home &&
     point &&
@@ -357,12 +394,14 @@ export default function SceneExplorer({ open, close, report }: Props) {
     if (disabled) return;
     if (value === "edit" && point && (target || saved)) locate(point);
     setLatest(null);
+    setLibraryView(null);
     setSaved(value === "library");
     setTarget(null);
     setError("");
     if (value === "library") setRevision((v) => v + 1);
   }
   function dismiss() {
+    setLibraryView(null);
     setLatest(null);
     close();
   }
@@ -506,7 +545,9 @@ export default function SceneExplorer({ open, close, report }: Props) {
         <div
           ref={panel}
           className="oat-world-scroll"
-          data-page={page}
+          data-page={
+            page === "library" && libraryView ? libraryView.kind : page
+          }
           role="tabpanel"
           aria-label={saved ? "My scenes" : "New area"}
           id={saved ? "explorer-library" : "explorer-edit"}
@@ -535,20 +576,18 @@ export default function SceneExplorer({ open, close, report }: Props) {
             <SwitchSummary scene={target} />
           ) : saved ? (
             library ? (
-              <>
-                <RemovedScenes
-                  items={library.removed ?? []}
-                  latest={latest}
-                  restore={restore}
-                  disabled={disabled}
-                />
-                <SceneList
-                  library={library}
-                  choose={choose}
-                  disabled={disabled}
-                  manage={manage}
-                />
-              </>
+              <LibraryPanel
+                view={libraryView}
+                navigate={navigate}
+                library={library}
+                latest={latest}
+                restore={restore}
+                disabled={disabled}
+                choose={choose}
+                manage={manage}
+                rename={rename}
+                onClear={invalidate}
+              />
             ) : (
               <Text color="secondary">Loading scenes…</Text>
             )
@@ -739,9 +778,9 @@ export default function SceneExplorer({ open, close, report }: Props) {
       </aside>
       <WorldMap
         focus={focus}
-        bounds={saved || target ? null : bounds}
+        bounds={saved || target ? (details?.bounds ?? null) : bounds}
         center={
-          target
+          target || details
             ? (focus?.point ?? null)
             : saved || (rectangle && !box)
               ? null
