@@ -127,3 +127,26 @@ def test_json_formats(tmp_path):
     for indent in [None, 2]:
         data.write_text(json.dumps({"type": "FeatureCollection", "features": [feature]}, indent=indent))
         assert list(gba.iter_geojson_features(data)) == [feature]
+
+
+@pytest.mark.parametrize("lon,lat", [(114.17, 22.3), (51.389, 35.6892), (103.8, 1.35),
+                                     (-0.1, 51.5), (-74, 40.7), (151, -33.9), (15, 70)])
+def test_local_frame_against_ecef_rotation(lon, lat):
+    from backend.scene.geodesy import LocalFrame
+
+    def ecef(lng, phi):
+        l, p = np.radians([lng, phi])
+        eccentricity2 = 0.0066943799901413165
+        radius = 6378137 / np.sqrt(1 - eccentricity2 * np.sin(p)**2)
+        return radius * np.array([np.cos(p)*np.cos(l), np.cos(p)*np.sin(l),
+                                  (1-eccentricity2)*np.sin(p)])
+
+    frame = LocalFrame(lon, lat)
+    l, p = np.radians([lon, lat])
+    rotation = np.array([[-np.sin(l), np.cos(l), 0],
+                         [-np.sin(p)*np.cos(l), -np.sin(p)*np.sin(l), np.cos(p)]])
+    for xy in [(0, 0), (5000, 0), (-3000, 4000), (0, -5000)]:
+        point = frame.unproject(*xy)
+        expected = rotation @ (ecef(*point) - ecef(lon, lat))
+        np.testing.assert_allclose(expected, xy, atol=1e-5, rtol=0)
+        np.testing.assert_allclose(frame.project(*point), expected, atol=1e-5, rtol=0)

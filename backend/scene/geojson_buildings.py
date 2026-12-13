@@ -17,10 +17,8 @@ scene is never replaced::
     |-- coverage.json
     `-- scene_metadata.json
 
-The tile origin is the requested ``center_lon``/``center_lat``; the tile that
-contains that origin is always written and selected by default. The existing
-default device coordinates (Link Tx/Rx and the Radar target) are therefore
-usable without moving them.
+Grounded scenes select the tile at the requested origin. Without ground the
+nearest nonempty tile is selected.
 """
 
 from __future__ import annotations
@@ -29,13 +27,14 @@ from dataclasses import dataclass, field, replace
 import json
 import math
 from pathlib import Path
-from backend.scene.scene_publish import stage_scene
 from typing import Callable, Iterable
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from backend.scene.geodesy import LocalFrame, web_mercator_to_wgs84, wgs84_to_web_mercator
+from backend.scene.scene_publish import stage_scene
 from backend.scene.tile_scene_xml import (
     COMMON_SCENE_RELATIVE_PATH,
     TILE_SCENE_RELATIVE_DIR,
@@ -43,7 +42,7 @@ from backend.scene.tile_scene_xml import (
 )
 
 
-WEB_MERCATOR_RADIUS_M = 6378137.0
+MAX_GROUND_CELLS = 4_000_000
 DEFAULT_CENTER_LON = 0.0
 DEFAULT_CENTER_LAT = 0.0
 DEFAULT_TILE_SIZE_M = 1500.0
@@ -111,12 +110,21 @@ class GeoJsonBuildOptions:
             raise ValueError("ground_cell_size_m must be finite")
         if self.include_ground and ground_cell_size > 0.0 and ground_cell_size < 2.0:
             raise ValueError("ground_cell_size_m must be at least 2 metres or 0 to disable tessellation")
+        if self.include_ground and ground_cell_size < 0:
+            raise ValueError("ground_cell_size_m cannot be negative")
+        self.check_grid_budget(1)
         self.resolved_tile_prefix  # validate eagerly
         if self.country_codes is not None:
             codes = [code.strip().lower() for code in str(self.country_codes).split(",") if code.strip()]
             if any(not code.isalpha() or len(code) != 2 for code in codes):
                 raise ValueError("country_codes must be comma-separated ISO 3166-1 alpha-2 codes")
         return self
+
+    def check_grid_budget(self, tile_count: int) -> None:
+        if self.include_ground and self.ground_cell_size_m > 0:
+            side = math.ceil(self.tile_size_m / self.ground_cell_size_m)
+            if side * side * tile_count > MAX_GROUND_CELLS:
+                raise ValueError("Ground grid too large. Increase the cell size or reduce the selection")
 
 
 @dataclass(frozen=True)
@@ -145,36 +153,6 @@ class _TileAccumulator:
 def _report(progress_cb: ProgressCallback | None, progress: float, message: str) -> None:
     if progress_cb:
         progress_cb(max(0.0, min(1.0, float(progress))), message)
-
-
-def wgs84_to_web_mercator(lon: float, lat: float) -> tuple[float, float]:
-    lon = float(lon)
-    lat = float(lat)
-    if not -85.0511287798066 < lat < 85.0511287798066:
-        raise ValueError("latitude is outside the Web Mercator range")
-    x = WEB_MERCATOR_RADIUS_M * math.radians(lon)
-    y = WEB_MERCATOR_RADIUS_M * math.log(math.tan(math.pi / 4.0 + math.radians(lat) / 2.0))
-    return x, y
-
-
-def web_mercator_to_wgs84(x: float, y: float) -> tuple[float, float]:
-    lon = math.degrees(float(x) / WEB_MERCATOR_RADIUS_M)
-    lat = math.degrees(2.0 * math.atan(math.exp(float(y) / WEB_MERCATOR_RADIUS_M)) - math.pi / 2.0)
-    return lon, lat
-
-
-def local_metres_per_mercator_metre(lat: float) -> float:
-    """Return the true-metre scale for a Web Mercator position.
-
-    Web Mercator distances are inflated by ``1 / cos(latitude)``. Multiplying a
-    Mercator delta by ``cos(latitude)`` therefore yields local true metres for
-    the site scale used by this importer.
-    """
-
-    scale = math.cos(math.radians(float(lat)))
-    if scale <= 1e-9:
-        raise ValueError("latitude is too close to a pole")
-    return scale
 
 
 def _clean_ring(raw_points: Iterable[Iterable[object]]) -> list[tuple[float, float]]:
@@ -222,6 +200,27 @@ def signed_area(points: list[tuple[float, float]]) -> float:
         x2, y2 = points[(index + 1) % count]
         total += x1 * y2 - x2 * y1
     return total * 0.5
+
+
+def _cross(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _simple_ring(points):
+    if len(set(points)) != len(points):
+        return False
+    edges = list(zip(points, points[1:] + points[:1]))
+    for i, (a, b) in enumerate(edges):
+        for j in range(i + 2, len(edges)):
+            if i == 0 and j == len(edges) - 1:
+                continue
+            c, d = edges[j]
+            if (max(a[0], b[0]) < min(c[0], d[0]) or max(c[0], d[0]) < min(a[0], b[0])
+                    or max(a[1], b[1]) < min(c[1], d[1]) or max(c[1], d[1]) < min(a[1], b[1])):
+                continue
+            if _cross(a, b, c) * _cross(a, b, d) <= 0 and _cross(c, d, a) * _cross(c, d, b) <= 0:
+                return False
+    return True
 
 
 def _is_convex(points: list[tuple[float, float]]) -> bool:
@@ -310,16 +309,15 @@ def triangulate_polygon(points: list[tuple[float, float]]) -> list[tuple[int, in
 
     if len(indices) == 3:
         triangles.append((indices[0], indices[1], indices[2]))
-    elif len(indices) > 3:
-        # Degenerate / self-intersecting footprint. Keep a fan so the roof still
-        # closes visually instead of dropping the building entirely.
-        triangles.extend((indices[0], indices[index], indices[index + 1]) for index in range(1, len(indices) - 1))
+    else:
+        return []
     return triangles
 
 
 def _extrude_polygon(
     ring: list[tuple[float, float]],
     height: float,
+    triangles: list[tuple[int, int, int]],
 ) -> tuple[np.ndarray, np.ndarray]:
     count = len(ring)
     bottom = np.asarray([(x, y, 0.0) for x, y in ring], dtype=np.float32)
@@ -331,7 +329,8 @@ def _extrude_polygon(
         following = (index + 1) % count
         faces.append((index, following, count + following))
         faces.append((index, count + following, count + index))
-    for a, b, c in triangulate_polygon(ring):
+    for a, b, c in triangles:
+        faces.append((c, b, a))
         faces.append((count + a, count + b, count + c))
     faces_array = np.asarray(faces, dtype=np.uint32)
     return vertices, faces_array
@@ -372,8 +371,7 @@ def _tile_corners(
     col: int,
     row: int,
     tile_size_m: float,
-    origin_mercator: tuple[float, float],
-    scale: float,
+    frame: LocalFrame,
 ) -> list[list[float]]:
     west = (col - 0.5) * tile_size_m
     east = (col + 0.5) * tile_size_m
@@ -381,9 +379,7 @@ def _tile_corners(
     north = (row + 0.5) * tile_size_m
 
     def to_lon_lat(local_x: float, local_y: float) -> list[float]:
-        merc_x = origin_mercator[0] + local_x / scale
-        merc_y = origin_mercator[1] + local_y / scale
-        lon, lat = web_mercator_to_wgs84(merc_x, merc_y)
+        lon, lat = frame.unproject(local_x, local_y)
         return [round(lon, 9), round(lat, 9)]
 
     return [
@@ -431,7 +427,7 @@ def _ground_vertices(
     row: int,
     tile_size_m: float,
     cell_size_m: float = DEFAULT_GROUND_CELL_SIZE_M,
-    z: float = -0.02,
+    z: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Build a tessellated flat ground mesh for a tile.
 
@@ -519,6 +515,10 @@ def _read_geojson(path: Path) -> dict:
         document = json.load(handle)
     if not isinstance(document, dict) or document.get("type") != "FeatureCollection":
         raise ValueError("Input must be a GeoJSON FeatureCollection")
+    if document.get("crs"):
+        name = document["crs"].get("properties", {}).get("name", "")
+        if not name.endswith("3857"):
+            raise ValueError("Buildings must use EPSG:3857")
     features = document.get("features")
     if not isinstance(features, list) or not features:
         raise ValueError("GeoJSON FeatureCollection contains no features")
@@ -546,7 +546,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
     common_root = ET.parse(scene_root / COMMON_SCENE_RELATIVE_PATH).getroot()
 
     origin_x, origin_y = wgs84_to_web_mercator(options.center_lon, options.center_lat)
-    scale = local_metres_per_mercator_metre(options.center_lat)
+    frame = LocalFrame(options.center_lon, options.center_lat)
     tile_size = float(options.tile_size_m)
 
     _report(progress_cb, 0.03, "Reading building GeoJSON")
@@ -594,10 +594,11 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 skipped_count += 1
                 continue
             local_ring = [
-                ((x - origin_x) * scale, (y - origin_y) * scale)
+                frame.project(*web_mercator_to_wgs84(x, y))
                 for x, y in cleaned
             ]
-            local_ring = _clean_ring(local_ring)
+            # Check the exact float32 footprint used by both the PLY and the index.
+            local_ring = _clean_ring(np.asarray(local_ring, dtype=np.float32).tolist())
             if len(local_ring) < 3:
                 skipped_count += 1
                 continue
@@ -608,6 +609,13 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
             if area < 0:
                 local_ring.reverse()
 
+            triangles = triangulate_polygon(local_ring) if _simple_ring(local_ring) else []
+            areas = [_cross(local_ring[a], local_ring[b], local_ring[c]) / 2 for a, b, c in triangles]
+            if (len(triangles) != len(local_ring) - 2 or min(areas) <= 0
+                    or not math.isclose(sum(areas), abs(area), rel_tol=1e-6, abs_tol=1e-6)):
+                skipped_count += 1
+                continue
+
             centroid_x = sum(point[0] for point in local_ring) / len(local_ring)
             centroid_y = sum(point[1] for point in local_ring) / len(local_ring)
             col = int(math.floor(centroid_x / tile_size + 0.5))
@@ -617,7 +625,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 tile = _TileAccumulator(col=col, row=row)
                 tiles[(col, row)] = tile
 
-            vertices, faces = _extrude_polygon(local_ring, height)
+            vertices, faces = _extrude_polygon(local_ring, height, triangles)
             tile.faces.append(faces + np.uint32(tile.vertex_count))
             tile.vertices.append(vertices)
             tile.vertex_count += int(len(vertices))
@@ -630,9 +638,10 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
 
     # The application's default Link/Radar coordinates live around local
     # (82, 42). Always keep that tile so the default selection has ground.
-    if (0, 0) not in tiles:
+    if options.include_ground and (0, 0) not in tiles:
         tiles[(0, 0)] = _TileAccumulator(col=0, row=0)
 
+    options.check_grid_budget(len(tiles))
     min_col = min(col for col, _row in tiles)
     min_row = min(row for _col, row in tiles)
     indexed_tiles = sorted(tiles.values(), key=lambda item: (item.row, item.col))
@@ -686,7 +695,9 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
             {
                 "id": tile_id,
                 "display_id": display_id,
-                "wgs84_corners": _tile_corners(tile.col, tile.row, tile_size, (origin_x, origin_y), scale),
+                "wgs84_corners": _tile_corners(tile.col, tile.row, tile_size, frame),
+                "local_bounds": [(tile.col - 0.5) * tile_size, (tile.row - 0.5) * tile_size,
+                                 (tile.col + 0.5) * tile_size, (tile.row + 0.5) * tile_size],
                 "building_count": tile.building_count,
                 "mesh_count": len(mesh_records),
             }
@@ -694,7 +705,8 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         vertex_count += building_vertex_count
         triangle_count += building_face_count
 
-    default_tile_id, _ = _tile_id(-min_col, -min_row, tile_prefix)
+    nearest = min(tiles, key=lambda key: (key[0]**2 + key[1]**2, key))
+    default_tile_id, _ = _tile_id(nearest[0] - min_col, nearest[1] - min_row, tile_prefix)
     coverage = {
         "schema_version": COVERAGE_SCHEMA_VERSION,
         "scene_id": options.scene_id,
@@ -725,7 +737,9 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         "skipped_feature_count": skipped_count,
         "origin_world_mercator": [origin_x, origin_y],
         "origin_wgs84": [float(options.center_lon), float(options.center_lat)],
-        "local_scale": scale,
+        "coordinate_system": "WGS84_ENU",
+        "provider": "globalbuildingatlas" if options.gba else "geojson",
+        "capabilities": {"incremental_download": False, "basemap_underlay": True},
         "default_tile_ids": [default_tile_id],
         "default_tx_position": [72.0, 37.0, 40.0],
         "default_rx_position": [90.0, 52.0, 1.5],

@@ -36,7 +36,7 @@ import urllib.request
 from backend import config
 from backend.scene.gba_json import records
 from backend.scene.scene_publish import exclusive_writer
-from backend.scene.geojson_buildings import wgs84_to_web_mercator, web_mercator_to_wgs84
+from backend.scene.geodesy import LocalFrame, wgs84_to_web_mercator
 
 
 GBA_TILE_SIZE_DEGREES = 5.0
@@ -80,6 +80,7 @@ class GbaSelection:
     south: float
     east: float
     north: float
+    requested_center: tuple[float, float] | None = None
 
     def validated(self) -> "GbaSelection":
         values = (self.west, self.south, self.east, self.north)
@@ -95,7 +96,7 @@ class GbaSelection:
 
     @property
     def center(self) -> tuple[float, float]:
-        return ((self.west + self.east) / 2.0, (self.south + self.north) / 2.0)
+        return self.requested_center or ((self.west + self.east) / 2.0, (self.south + self.north) / 2.0)
 
     @classmethod
     def from_center_radius_m(cls, longitude: float, latitude: float, radius_m: float) -> "GbaSelection":
@@ -108,18 +109,10 @@ class GbaSelection:
             raise ValueError("longitude must be between -180 and 180")
         if not math.isfinite(latitude) or not -85.0 <= latitude <= 85.0:
             raise ValueError("latitude must be between -85 and 85")
-        origin_x, origin_y = wgs84_to_web_mercator(longitude, latitude)
-        scale = math.cos(math.radians(latitude))
-        # Convert true metres to Web Mercator metres at the selection latitude.
-        mercator_radius = radius / max(scale, 1e-9)
-        west, south = web_mercator_to_wgs84(origin_x - mercator_radius, origin_y - mercator_radius)
-        east, north = web_mercator_to_wgs84(origin_x + mercator_radius, origin_y + mercator_radius)
-        return cls(
-            west=max(-180.0, west),
-            south=max(-90.0, south),
-            east=min(180.0, east),
-            north=min(90.0, north),
-        ).validated()
+        frame = LocalFrame(longitude, latitude)
+        points = [frame.unproject(x, y) for x in (-radius, 0, radius) for y in (-radius, radius)]
+        xs, ys = zip(*points)
+        return cls(min(xs), min(ys), max(xs), max(ys), (longitude, latitude)).validated()
 
     @classmethod
     def from_bbox(cls, west: float, south: float, east: float, north: float) -> "GbaSelection":
