@@ -135,6 +135,17 @@ export function isGeneratedScene(scene) {
   return scene?.source_format === "geojson" || scene?.capabilities?.incremental_download === false;
 }
 
+function validProjectedGrid(tile) {
+  const grid = tile.local_grid;
+  if (grid == null) return true; // Previously imported GeoJSON scenes.
+  const bounds = tile.local_bounds;
+  return Array.isArray(bounds) && bounds.length === 4 && bounds.every(Number.isFinite)
+    && bounds[0] < bounds[2] && bounds[1] < bounds[3]
+    && Array.isArray(grid) && grid.length >= 2
+    && grid.every((row) => Array.isArray(row) && row.length >= 2 && row.length === grid[0].length
+      && row.every((point) => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)));
+}
+
 export function validateSceneCoverage(manifest, coverage) {
   if (!isGeneratedScene(manifest.scene)) return coverage;
   const ids = new Set(manifest.tiles.map((tile) => tile.id));
@@ -142,7 +153,7 @@ export function validateSceneCoverage(manifest, coverage) {
     && coverage.generation_id === manifest.scene.generation_id
     && Array.isArray(coverage.tiles) && coverage.tiles.length > 0
     && coverage.tiles.length === ids.size
-    && coverage.tiles.every((tile) => ids.delete(tile.id)
+    && coverage.tiles.every((tile) => ids.delete(tile.id) && validProjectedGrid(tile)
       && Array.isArray(tile.wgs84_corners) && tile.wgs84_corners.length === 4
       && tile.wgs84_corners.every((point) => Array.isArray(point) && point.length === 2
         && point.every(Number.isFinite)));

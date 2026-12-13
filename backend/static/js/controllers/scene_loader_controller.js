@@ -188,6 +188,10 @@ export function createSceneLoaderController(context, {
     return waitForRtSceneSelection(status.generation, tileIds);
   }
 
+  function focusSelection(tileIds) {
+    getViewer().focusOnTiles(tileIds, {coverageTiles: state.entry.coverage?.tiles || []});
+  }
+
   async function enterScene() {
     if (state.tileLoadBusy) {
       return;
@@ -209,7 +213,7 @@ export function createSceneLoaderController(context, {
       state.panelCollapsed = false;
       syncControlSidebarUi();
       hideEntryScreen();
-      getViewer().focusOnTiles(selectedTileIds);
+      focusSelection(selectedTileIds);
       renderAll();
     } finally {
       if (state.tileLoadBusy) {
@@ -261,7 +265,7 @@ export function createSceneLoaderController(context, {
 
       await syncRtSceneSelection(selectedTiles);
       syncViewerMarkers();
-      getViewer().focusOnTiles([...selectedTiles]);
+      focusSelection([...selectedTiles]);
       // Keep the latest selection even while hidden. The viewer defers
       // requesting its snapshot until the user turns the basemap back on.
       if (state.performance.basemapVisible !== null) {

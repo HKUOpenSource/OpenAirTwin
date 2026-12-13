@@ -364,7 +364,7 @@ async function installFlatScene(page, { beforeSnapshot } = {}) {
       json: { ok: true, status: "ready", generation: 1, selected_tile_ids: selected, active_tile_ids: selected },
     });
   });
-  return { requests, scene, ids };
+  return { requests, scene, ids, tiles };
 }
 
 async function enterFlatScene(page) {
@@ -408,6 +408,34 @@ test("a sparse ten-to-one selection maps the cropped snapshot to tile corners", 
     u: [0, 1, 1, 0, 9, 10, 10, 9],
     v: [1, 1, 0, 0, 1, 1, 0, 0],
   });
+});
+
+test("projected ground frames the selected area even when the 3D basemap is off", async ({ page }) => {
+  const { tiles } = await installFlatScene(page);
+  for (const [i, tile] of tiles.entries()) {
+    const left = i * 9000;
+    tile.local_grid = [
+      [[left, 0], [left + 1000, 0]],
+      [[left + 2, 1000], [left + 998, 1000]],
+    ];
+  }
+  await page.addInitScript(() => localStorage.setItem("openairtwin.basemap.strip", "off"));
+  await enterFlatScene(page);
+  const center = await page.evaluate(async () => {
+    const { viewerRef } = await import("/js/app_state.js?v=20260723-radar-shared-groups");
+    return viewerRef.current.controls.target.toArray();
+  });
+  expect(center[0]).toBeCloseTo(5000, 5);
+  expect(center[1]).toBeCloseTo(500, 5);
+  expect(await mapLayer(page)).toMatchObject({ visible: false, count: 0 });
+  await page.getByRole("switch", { name: "Basemap" }).press("Space");
+  await expect.poll(() => mapLayer(page), { timeout: 30000 }).toMatchObject({ visible: true });
+  const positions = await page.evaluate(async () => {
+    const { viewerRef } = await import("/js/app_state.js?v=20260723-radar-shared-groups");
+    const { position } = viewerRef.current.basemap.planes[0].mesh.geometry.attributes;
+    return Array.from({ length: position.count }, (_, i) => position.getX(i));
+  });
+  expect(positions).toEqual([0, 1000, 2, 998, 9000, 10000, 9002, 9998]);
 });
 
 test("Basemap hides only the 3D layer and reuses the texture across modes and screen sizes", async ({ page }) => {

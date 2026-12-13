@@ -1064,7 +1064,7 @@ export class Viewer {
     };
   }
 
-  focusOnTiles(tileIds = [...this.loadedTileIds], {padding = 1.35, minDistance = 120} = {}) {
+  focusOnTiles(tileIds = [...this.loadedTileIds], {padding = 1.35, minDistance = 120, coverageTiles = []} = {}) {
     this.stopTxOrbit();
     const ids = new Set(tileIds);
     const box = new THREE.Box3();
@@ -1079,7 +1079,19 @@ export class Viewer {
       hasGeometry = true;
     }
 
-    if (!hasGeometry || box.isEmpty()) {
+    // A complete building can extend well beyond the requested area.
+    // Frame the selected ground even when the decorative map is switched off.
+    const ground = new THREE.Box3();
+    for (const tile of coverageTiles) {
+      if (!ids.has(tile.id) || !tile.local_grid) continue;
+      const [x0, y0, x1, y1] = tile.local_bounds;
+      ground.expandByPoint(new THREE.Vector3(x0, y0, 0));
+      ground.expandByPoint(new THREE.Vector3(x1, y1, 0));
+    }
+    if (!ground.isEmpty()) {
+      ground.max.z = Math.max(0, box.max.z);
+      box.copy(ground);
+    } else if (!hasGeometry || box.isEmpty()) {
       return false;
     }
 

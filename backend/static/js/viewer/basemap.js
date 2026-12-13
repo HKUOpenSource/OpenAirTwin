@@ -40,7 +40,24 @@ function tileGeometry(tasks, bounds) {
   const positions = [];
   const uvs = [];
   const indices = [];
-  for (const {local, corners} of tasks) {
+  for (const {local, corners, grid} of tasks) {
+    if (grid) {
+      // New GBA tiles sample their WGS84 rectangle south to north. Use
+      // the projected ENU positions, including along shared curved edges.
+      const cols = grid[0].length;
+      const [[west, north], , [east, bottom]] = corners;
+      for (const [row, points] of grid.entries()) {
+        const lat = bottom + (north - bottom) * row / (grid.length - 1);
+        for (const [col, [x, y]] of points.entries()) {
+          const lon = west + (east - west) * col / (cols - 1);
+          const i = positions.length / 3;
+          positions.push(x, y, 0);
+          uvs.push((lon - bounds.west) / (bounds.east - bounds.west), (mercatorY(lat) - south) / height);
+          if (row && col) indices.push(i - cols - 1, i - cols, i, i - cols - 1, i, i - 1);
+        }
+      }
+      continue;
+    }
     const [w, s, e, n] = local;
     const i = positions.length / 3;
     positions.push(w, n, 0, e, n, 0, e, s, 0, w, s, 0);
@@ -202,7 +219,7 @@ export class ViewerBasemap {
           || !local.every(Number.isFinite) || local[0] >= local[2] || local[1] >= local[3]) {
         continue;
       }
-      tasks.push({wgs84, local, corners});
+      tasks.push({wgs84, local, corners, grid: coverage.local_grid});
     }
     if (!tasks.length) {
       return false;

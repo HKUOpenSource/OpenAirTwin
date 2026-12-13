@@ -1,7 +1,7 @@
 """Build a Sionna RT / OpenAirTwin scene from building footprints in GeoJSON.
 
 The importer reads an EPSG:3857 (Web Mercator) building GeoJSON, extrudes every
-footprint into a closed prism, tiled into square tiles measured in true metres,
+footprint into a closed prism in a local, metre-based coordinate frame,
 and writes the same per-tile scene layout used by the rest of the application.
 
 It is the shared conversion step for GlobalBuildingAtlas (GBA) data and for
@@ -37,6 +37,7 @@ from backend.scene.building_index import intersecting_cells, write_footprints
 from backend.scene.gba_json import records
 from backend.scene.geodesy import LocalFrame, web_mercator_to_wgs84, wgs84_to_web_mercator
 from backend.scene.scene_publish import stage_scene
+from backend.scene.selection_grid import SelectionGrid
 from backend.scene.tile_scene_xml import (
     COMMON_SCENE_RELATIVE_PATH,
     TILE_SCENE_RELATIVE_DIR,
@@ -115,13 +116,23 @@ class GeoJsonBuildOptions:
             raise ValueError("ground_cell_size_m must be at least 2 metres or 0 to disable tessellation")
         if self.include_ground and ground_cell_size < 0:
             raise ValueError("ground_cell_size_m cannot be negative")
-        self.check_grid_budget(1)
+        if not self.selection_grid():
+            self.check_grid_budget(1)
         self.resolved_tile_prefix  # validate eagerly
         if self.country_codes is not None:
             codes = [code.strip().lower() for code in str(self.country_codes).split(",") if code.strip()]
             if any(not code.isalpha() or len(code) != 2 for code in codes):
                 raise ValueError("country_codes must be comma-separated ISO 3166-1 alpha-2 codes")
         return self
+
+    def selection_grid(self) -> SelectionGrid | None:
+        bounds = (self.gba or {}).get("selection_wgs84")
+        if not bounds:
+            return None
+        return SelectionGrid(
+            bounds, LocalFrame(self.center_lon, self.center_lat), self.tile_size_m,
+            self.ground_cell_size_m if self.include_ground else 0, MAX_GROUND_CELLS,
+        )
 
     def check_grid_budget(self, tile_count: int) -> None:
         if self.include_ground and self.ground_cell_size_m > 0:
@@ -450,38 +461,22 @@ def _ground_vertices(
     south = (row - 0.5) * tile_size_m
     north = (row + 0.5) * tile_size_m
     cell_size = float(cell_size_m)
-    if not math.isfinite(cell_size) or cell_size <= 0.0:
-        vertices = np.asarray(
-            [
-                (west, south, z),
-                (east, south, z),
-                (east, north, z),
-                (west, north, z),
-            ],
-            dtype=np.float32,
-        )
-        faces = np.asarray([(0, 1, 2), (0, 2, 3)], dtype=np.uint32)
-        return vertices, faces
+    count = max(1, math.ceil(tile_size_m / cell_size)) if cell_size > 0 else 1
+    xs = np.linspace(west, east, count + 1, dtype=np.float32)
+    ys = np.linspace(south, north, count + 1, dtype=np.float32)
+    return _ground_mesh(np.stack(np.meshgrid(xs, ys), axis=-1), z)
 
-    nx = max(1, int(math.ceil(float(tile_size_m) / cell_size)))
-    ny = nx
-    xs = np.linspace(west, east, nx + 1, dtype=np.float32)
-    ys = np.linspace(south, north, ny + 1, dtype=np.float32)
-    grid_x, grid_y = np.meshgrid(xs, ys)
-    vertices = np.column_stack(
-        (grid_x.reshape(-1), grid_y.reshape(-1), np.full((nx + 1) * (ny + 1), z, dtype=np.float32))
-    ).astype(np.float32)
-    faces = np.empty((nx * ny * 2, 3), dtype=np.uint32)
-    for row_index in range(ny):
-        for col_index in range(nx):
-            lower_left = row_index * (nx + 1) + col_index
-            lower_right = lower_left + 1
-            upper_left = lower_left + (nx + 1)
-            upper_right = upper_left + 1
-            face_index = 2 * (row_index * nx + col_index)
-            faces[face_index] = (lower_left, lower_right, upper_right)
-            faces[face_index + 1] = (lower_left, upper_right, upper_left)
-    return vertices, faces
+
+def _ground_mesh(xy, z=0.0):
+    rows, cols, _ = xy.shape
+    vertices = np.empty((rows * cols, 3), dtype=np.float32)
+    vertices[:, :2] = xy.reshape(-1, 2)
+    vertices[:, 2] = z
+    lower = np.arange(rows * cols, dtype=np.uint32).reshape(rows, cols)[:-1, :-1].ravel()
+    faces = np.empty((len(lower), 2, 3), dtype=np.uint32)
+    faces[:, 0] = np.column_stack((lower, lower + 1, lower + cols + 1))
+    faces[:, 1] = np.column_stack((lower, lower + cols + 1, lower + cols))
+    return vertices, faces.reshape(-1, 3)
 
 
 def _tile_xml_tree(common_root: ET.Element, tile_id: str, mesh_records: list[dict]) -> ET.ElementTree:
@@ -542,6 +537,8 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
     frame = LocalFrame(options.center_lon, options.center_lat)
     tile_size = float(options.tile_size_m)
 
+    grid = options.selection_grid()
+
     _report(progress_cb, 0.03, "Reading building GeoJSON")
     tile_prefix = options.resolved_tile_prefix
     tiles: dict[tuple[int, int], _TileAccumulator] = {}
@@ -601,7 +598,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 skipped_count += 1
                 continue
 
-            cells = intersecting_cells(local_ring, tile_size)
+            cells = grid.cells([cleaned]) if grid else intersecting_cells(local_ring, tile_size)
             if not cells:
                 skipped_count += 1
                 continue
@@ -622,12 +619,15 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
     if not tiles:
         raise ValueError("The GeoJSON did not contain any usable building polygons")
 
-    # The application's default Link/Radar coordinates live around local
-    # (82, 42). Always keep that tile so the default selection has ground.
-    if options.include_ground and (0, 0) not in tiles:
-        tiles[(0, 0)] = _TileAccumulator(col=0, row=0)
-
-    options.check_grid_budget(len(tiles))
+    if grid and options.include_ground:
+        # Building-free cells are still valid measurement surfaces.
+        for row in range(grid.rows):
+            for col in range(grid.cols):
+                tiles.setdefault((col, row), _TileAccumulator(col, row))
+    elif not grid:
+        if options.include_ground:
+            tiles.setdefault((0, 0), _TileAccumulator(0, 0))
+        options.check_grid_budget(len(tiles))
     min_col = min(col for col, _row in tiles)
     min_row = min(row for _col, row in tiles)
     indexed_tiles = sorted(tiles.values(), key=lambda item: (item.row, item.col))
@@ -668,8 +668,16 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 "mesh_relpath": path.as_posix(),
             })
         ground_mesh_path = Path("meshes") / tile_id / GROUND_CATEGORY / f"{tile_id}_ground.ply"
+        if grid:
+            xy, coverage_geometry = grid.tile(tile.col, tile.row)
+        else:
+            coverage_geometry = {
+                "wgs84_corners": _tile_corners(tile.col, tile.row, tile_size, frame),
+                "local_bounds": [(tile.col - 0.5) * tile_size, (tile.row - 0.5) * tile_size,
+                                 (tile.col + 0.5) * tile_size, (tile.row + 0.5) * tile_size],
+            }
         if options.include_ground:
-            ground_vertices, ground_faces = _ground_vertices(
+            ground_vertices, ground_faces = _ground_mesh(xy) if grid else _ground_vertices(
                 tile.col, tile.row, tile_size, options.ground_cell_size_m
             )
             _write_ply(scene_root / ground_mesh_path, ground_vertices, ground_faces)
@@ -685,9 +693,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
             {
                 "id": tile_id,
                 "display_id": display_id,
-                "wgs84_corners": _tile_corners(tile.col, tile.row, tile_size, frame),
-                "local_bounds": [(tile.col - 0.5) * tile_size, (tile.row - 0.5) * tile_size,
-                                 (tile.col + 0.5) * tile_size, (tile.row + 0.5) * tile_size],
+                **coverage_geometry,
                 "building_count": tile.building_count,
                 "mesh_count": len(mesh_records),
             }
@@ -697,7 +703,10 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         for tile_id in members[1:]:
             by_tile[tile_id]["mesh_count"] += 1
 
-    nearest = min(tiles, key=lambda key: (key[0]**2 + key[1]**2, key))
+    # At an even grid's centre seam choose the north-east tile, which also
+    # contains the default devices for normal-sized areas.
+    target = (grid.cols // 2, grid.rows // 2) if grid else (0, 0)
+    nearest = min(tiles, key=lambda key: (math.dist(key, target), key))
     default_tile_id, _ = _tile_id(nearest[0] - min_col, nearest[1] - min_row, tile_prefix)
     defaults = tuple(by_tile) if options.select_all_tiles else (default_tile_id,)
     generation_id = uuid4().hex

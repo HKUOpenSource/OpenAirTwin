@@ -71,8 +71,8 @@ def test_default_selection_and_persistent_reuse(library):
     meta = load_scene_metadata(root)
     assert meta["origin_wgs84"] == [0.025, 0.025]
     assert meta["building_count"] == 2
-    # Two occupied tiles plus the centre ground tile for the default devices.
-    assert len(meta["default_tile_ids"]) == meta["tile_count"] == 3
+    # The full 4 km square includes two building-free measurement tiles.
+    assert len(meta["default_tile_ids"]) == meta["tile_count"] == 4
     assert meta["gba"]["height_count"] == 2
     reopened = explorer.SceneExplorer(library.generated, library.home)
     assert reopened.estimate(dict(AREA, label="Other"))["ready"]

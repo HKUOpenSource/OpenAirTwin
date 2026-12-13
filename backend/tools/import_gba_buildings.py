@@ -161,7 +161,8 @@ def _run(args: argparse.Namespace) -> None:
             max_features=args.max_buildings, tile_prefix="gba", country_codes=args.country_codes,
         )
         # Validate grid settings and bounds before acquiring multi-GB tiles.
-        GeoJsonBuildOptions(input_path=cache, **build_options).validated()
+        bounds = [selection.west, selection.south, selection.east, selection.north]
+        GeoJsonBuildOptions(input_path=cache, gba={"selection_wgs84": bounds}, **build_options).validated()
     except ValueError as exc:
         raise SystemExit(f"error: {exc}") from exc
 
