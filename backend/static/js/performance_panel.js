@@ -38,7 +38,7 @@ export function createPerformancePanelController(context) {
         compressedBytes: 0,
       };
       category.bundles += 1;
-      category.tiles.add(bundle.tile);
+      for (const id of bundle.tile_ids || [bundle.tile]) category.tiles.add(id);
       category.meshCount += Number(bundle.mesh_count) || 0;
       category.bytes += Number(bundle.size_bytes) || 0;
       category.compressedBytes += Number(bundle.compressed_size_bytes) || 0;

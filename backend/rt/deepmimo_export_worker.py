@@ -15,6 +15,8 @@ from backend import config
 from backend.rt.common import build_scene
 from backend.rt.deepmimo_payload import parse_deepmimo_payload, receiver_grid_axis_count, validate_receiver_grid_limit
 from backend.rt.terrain_patch import sample_points_on_terrain
+from backend.scene.building_index import filter_footprints
+from backend.scene.scene_catalog import load_scene_metadata
 from backend.scene.tile_scene_xml import TileSceneXmlBuilder, TileSceneXmlResult
 from backend.scene.xml_catalog import load_scene_manifest
 from backend.scene.tile_bundles import _read_source_mesh, _read_source_ply_header
@@ -92,6 +94,17 @@ def _building_aabbs(
             continue
         boxes.append((min_x, min_y, max_x, max_y))
     return np.asarray(boxes, dtype=np.float32)
+
+
+def _outdoor_receivers(scene_root, tile_ids, points, roi_min, roi_max):
+    if load_scene_metadata(scene_root).get("building_index") == "footprint_npz_v1":
+        manifest = load_scene_manifest(scene_root)
+        selected = set(tile_ids)
+        paths = (scene_root / mesh.relative_path for mesh in manifest.meshes
+                 if mesh.category == "BUILDING" and selected.intersection(mesh.tile_ids or (mesh.tile,)))
+        return filter_footprints(paths, points, roi_min, roi_max)
+    boxes = _building_aabbs(scene_root, tile_ids, roi_min, roi_max)
+    return _filter_building_aabbs(points, boxes), len(boxes)
 
 
 def _write_selected_tile_scene_xml(job_dir: Path, tile_ids: tuple[str, ...]) -> tuple[TileSceneXmlResult, str]:
@@ -239,11 +252,12 @@ def run(job_dir: Path) -> None:
 
     _write_progress(job_dir, "running", 0.06, f"Filtering {candidates_xy.shape[0]} receiver candidates")
     if rx_grid["filter_buildings"]:
-        boxes = _building_aabbs(config.SCENE_ROOT, tile_ids, roi["min"], roi["max"])
-        keep = _filter_building_aabbs(candidates_xy, boxes)
+        keep, box_count = _outdoor_receivers(
+            config.SCENE_ROOT, tile_ids, candidates_xy, roi["min"], roi["max"],
+        )
         filtered_xy = candidates_xy[keep]
     else:
-        boxes = np.empty((0, 4), dtype=np.float32)
+        box_count = 0
         filtered_xy = candidates_xy
     if filtered_xy.shape[0] == 0:
         raise ValueError("No receiver locations remain after building filtering")
@@ -321,7 +335,7 @@ def run(job_dir: Path) -> None:
         "candidate_receivers": int(candidates_xy.shape[0]),
         "receiver_count": int(rx_positions.shape[0]),
         "filtered_building_receivers": int(candidates_xy.shape[0] - filtered_xy.shape[0]),
-        "building_aabb_count": int(boxes.shape[0]),
+        "building_aabb_count": box_count,
         "scene_scope": {
             "mode": "selected_tiles",
             "tile_ids": list(xml_result.tile_ids),

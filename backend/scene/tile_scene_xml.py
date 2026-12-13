@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 from uuid import uuid4
 from defusedxml.ElementTree import parse as _safe_parse
 
+from backend.scene.scene_catalog import load_scene_metadata
+
 
 COMMON_SCENE_RELATIVE_PATH = Path("common") / "scene_common.xml"
 TILE_SCENE_RELATIVE_DIR = Path("tiles")
@@ -66,18 +68,19 @@ class TileSceneXmlBuilder:
                 tile_ids.append(tile_id)
         return tuple(sorted(tile_ids))
 
+    def _selection(self, tile_ids):
+        # Adjacent cells reference the same Element for each shared building group.
+        return dict.fromkeys(shape for tile in tile_ids for shape in self._shape_by_tile[tile])
+
     def shape_count_for_tiles(self, tile_ids: tuple[str, ...] | list[str]) -> int:
-        return sum(len(self._shape_by_tile[tile_id]) for tile_id in tile_ids)
+        return len(self._selection(tile_ids))
 
     def write_selection(self, tile_ids: tuple[str, ...] | list[str]) -> TileSceneXmlResult:
         normalized_tile_ids = self.normalize_tile_ids(list(tile_ids))
         if not normalized_tile_ids:
             raise ValueError("tile_ids must contain at least one tile")
 
-        selected_shapes: list[ET.Element] = []
-        for tile_id in normalized_tile_ids:
-            selected_shapes.extend(copy.deepcopy(shape) for shape in self._shape_by_tile[tile_id])
-
+        selected_shapes = [copy.deepcopy(shape) for shape in self._selection(normalized_tile_ids)]
         if not selected_shapes:
             raise ValueError("Selected tiles contain no Sionna RT shapes")
 
@@ -216,6 +219,18 @@ def _load_per_tile_scene_source(
             shapes.append(copy.deepcopy(shape))
         if shapes:
             shape_by_tile[tile_id] = shapes
+
+    shared = load_scene_metadata(scene_root).get("shared_buildings", {})
+    if shared:
+        known_tiles = {path.stem for path in tile_xml_paths}
+        owners = {shape.get("id"): (tile, shape)
+                  for tile, shapes in shape_by_tile.items() for shape in shapes}
+        for shape_id, members in shared.items():
+            if (shape_id not in owners or not members or members[0] != owners[shape_id][0]
+                    or not set(members) <= known_tiles or len(set(members)) != len(members)):
+                raise ValueError(f"Invalid shared mesh membership: {shape_id}")
+            for tile_id in members[1:]:
+                shape_by_tile.setdefault(tile_id, []).append(owners[shape_id][1])
 
     return TileSceneXmlSource(
         scene_tag=common_root.tag,

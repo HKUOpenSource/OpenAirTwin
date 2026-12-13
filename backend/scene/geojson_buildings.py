@@ -33,6 +33,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from backend.scene.building_index import intersecting_cells, write_footprints
 from backend.scene.geodesy import LocalFrame, web_mercator_to_wgs84, wgs84_to_web_mercator
 from backend.scene.scene_publish import stage_scene
 from backend.scene.tile_scene_xml import (
@@ -143,11 +144,16 @@ class GeoJsonBuildResult:
 class _TileAccumulator:
     col: int
     row: int
+    building_count: int = 0
+    groups: list[_BuildingGroup] = field(default_factory=list)
+
+
+@dataclass
+class _BuildingGroup:
+    cells: tuple[tuple[int, int], ...]
     vertices: list[np.ndarray] = field(default_factory=list)
     faces: list[np.ndarray] = field(default_factory=list)
     vertex_count: int = 0
-    building_count: int = 0
-    skipped_count: int = 0
 
 
 def _report(progress_cb: ProgressCallback | None, progress: float, message: str) -> None:
@@ -558,6 +564,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
 
     tile_prefix = options.resolved_tile_prefix
     tiles: dict[tuple[int, int], _TileAccumulator] = {}
+    groups = {}
     building_count = 0
     skipped_count = 0
 
@@ -616,20 +623,22 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 skipped_count += 1
                 continue
 
-            centroid_x = sum(point[0] for point in local_ring) / len(local_ring)
-            centroid_y = sum(point[1] for point in local_ring) / len(local_ring)
-            col = int(math.floor(centroid_x / tile_size + 0.5))
-            row = int(math.floor(centroid_y / tile_size + 0.5))
-            tile = tiles.get((col, row))
-            if tile is None:
-                tile = _TileAccumulator(col=col, row=row)
-                tiles[(col, row)] = tile
-
+            cells = intersecting_cells(local_ring, tile_size)
+            if not cells:
+                skipped_count += 1
+                continue
+            if cells not in groups:
+                for cell in cells:
+                    tiles.setdefault(cell, _TileAccumulator(*cell))
+                groups[cells] = _BuildingGroup(cells)
+                tiles[cells[0]].groups.append(groups[cells])
+            group = groups[cells]
             vertices, faces = _extrude_polygon(local_ring, height, triangles)
-            tile.faces.append(faces + np.uint32(tile.vertex_count))
-            tile.vertices.append(vertices)
-            tile.vertex_count += int(len(vertices))
-            tile.building_count += 1
+            group.faces.append(faces + np.uint32(group.vertex_count))
+            group.vertices.append(vertices)
+            group.vertex_count += len(vertices)
+            for cell in cells:
+                tiles[cell].building_count += 1
             building_count += 1
 
     document = None
@@ -650,6 +659,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
 
     _report(progress_cb, 0.66, f"Writing {len(indexed_tiles):,} scene tiles")
     coverage_tiles: list[dict] = []
+    shared_buildings = {}
     for index, tile in enumerate(indexed_tiles, start=1):
         if index == 1 or index % 50 == 0:
             _report(
@@ -661,22 +671,25 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         row_index = tile.row - min_row
         tile_id, display_id = _tile_id(col_index, row_index, tile_prefix)
         mesh_records: list[dict] = []
-        building_mesh_path = Path("meshes") / tile_id / BUILDING_CATEGORY / f"{tile_id}_buildings.ply"
-        building_vertex_count = 0
-        building_face_count = 0
-        if tile.vertices:
-            vertices = np.concatenate(tile.vertices, axis=0)
-            faces = np.concatenate(tile.faces, axis=0)
-            _write_ply(scene_root / building_mesh_path, vertices, faces)
-            building_vertex_count = int(len(vertices))
-            building_face_count = int(len(faces))
-            mesh_records.append(
-                {
-                    "shape_id": f"obj_{tile_id}_buildings",
-                    "material_id": BUILDING_MATERIAL,
-                    "mesh_relpath": building_mesh_path.as_posix(),
-                }
-            )
+        for i, group in enumerate(sorted(tile.groups, key=lambda group: group.cells)):
+            stem = f"{tile_id}_buildings"
+            if len(group.cells) > 1:
+                stem += f"_shared_{i}"
+                shared_buildings[f"obj_{stem}"] = [
+                    _tile_id(c - min_col, r - min_row, tile_prefix)[0] for c, r in group.cells
+                ]
+            path = Path("meshes") / tile_id / BUILDING_CATEGORY / f"{stem}.ply"
+            vertices = np.concatenate(group.vertices, axis=0)
+            faces = np.concatenate(group.faces, axis=0)
+            _write_ply(scene_root / path, vertices, faces)
+            write_footprints(scene_root / path, group.vertices)
+            vertex_count += len(vertices)
+            triangle_count += len(faces)
+            mesh_records.append({
+                "shape_id": f"obj_{stem}",
+                "material_id": BUILDING_MATERIAL,
+                "mesh_relpath": path.as_posix(),
+            })
         ground_mesh_path = Path("meshes") / tile_id / GROUND_CATEGORY / f"{tile_id}_ground.ply"
         if options.include_ground:
             ground_vertices, ground_faces = _ground_vertices(
@@ -702,8 +715,10 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 "mesh_count": len(mesh_records),
             }
         )
-        vertex_count += building_vertex_count
-        triangle_count += building_face_count
+    by_tile = {item["id"]: item for item in coverage_tiles}
+    for members in shared_buildings.values():
+        for tile_id in members[1:]:
+            by_tile[tile_id]["mesh_count"] += 1
 
     nearest = min(tiles, key=lambda key: (key[0]**2 + key[1]**2, key))
     default_tile_id, _ = _tile_id(nearest[0] - min_col, nearest[1] - min_row, tile_prefix)
@@ -738,6 +753,8 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         "origin_world_mercator": [origin_x, origin_y],
         "origin_wgs84": [float(options.center_lon), float(options.center_lat)],
         "coordinate_system": "WGS84_ENU",
+        "building_index": "footprint_npz_v1",
+        "shared_buildings": shared_buildings,
         "provider": "globalbuildingatlas" if options.gba else "geojson",
         "capabilities": {"incremental_download": False, "basemap_underlay": True},
         "default_tile_ids": [default_tile_id],

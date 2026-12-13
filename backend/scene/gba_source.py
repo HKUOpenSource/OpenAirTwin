@@ -485,7 +485,7 @@ def _cached_json_is_usable(path: Path) -> bool:
             tail = handle.read().rstrip()
     except OSError:
         return False
-    return size > 1 and head == b"{" and tail.endswith(b"}")
+    return size > 1 and head.startswith(b"{") and tail.endswith(b"}")
 
 
 def fetch_gba_tile_files(

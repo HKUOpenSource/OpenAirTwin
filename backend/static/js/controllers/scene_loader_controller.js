@@ -226,7 +226,9 @@ export function createSceneLoaderController(context, {
     await ensureViewer();
     const diff = tileSelectionView.tileDiff();
     const selectedTiles = diff.selected;
-    const bundles = state.manifest.bundles.filter((bundle) => selectedTiles.has(bundle.tile));
+    const bundles = state.manifest.bundles.filter((bundle) =>
+      (bundle.tile_ids || [bundle.tile]).some((id) => selectedTiles.has(id)),
+    );
     state.tileLoadBusy = true;
     if (diff.toAdd.length || diff.toRemove.length) {
       solver().invalidateLinkResult({clearOverlay: false, clearPaths: false});
@@ -250,7 +252,7 @@ export function createSceneLoaderController(context, {
         try {
           await getViewer().syncBundles(bundles, (event) => {
             loadProgressRenderer.update(event);
-          });
+          }, selectedTiles);
           loadProgressRenderer.flush();
         } finally {
           loadProgressRenderer.flush();

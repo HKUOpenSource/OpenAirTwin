@@ -312,7 +312,7 @@ export class Viewer {
     this.modelBounds = new THREE.Box3();
     this.modelBoundsDirty = true;
     this.deepMimoRoi = null;
-    this.tileMeshCounts = new Map();
+    this.selectedBundleTiles = null;
     this.tileBundleCounts = new Map();
     this.tileExpectedBundleCounts = new Map();
     this.meshesLoaded = 0;
@@ -529,13 +529,13 @@ export class Viewer {
         visible: this.isCategoryVisible(category),
       };
       stats.bundles += 1;
-      stats.tiles.add(entry.bundle.tile);
+      for (const id of this.#bundleTiles(entry.bundle)) stats.tiles.add(id);
       stats.faces += entry.faceCount;
       stats.vertices += entry.vertexCount;
       stats.visible = this.isCategoryVisible(category);
       if (entry.object.visible) {
         stats.visibleBundles += 1;
-        stats.visibleTiles.add(entry.bundle.tile);
+        for (const id of this.#bundleTiles(entry.bundle)) stats.visibleTiles.add(id);
         stats.visibleFaces += entry.faceCount;
         stats.visibleVertices += entry.vertexCount;
       }
@@ -640,7 +640,7 @@ export class Viewer {
         continue;
       }
       visibleBundleCount += 1;
-      visibleTiles.add(entry.bundle.tile);
+      for (const id of this.#bundleTiles(entry.bundle)) visibleTiles.add(id);
       estimatedFaces += entry.faceCount;
       estimatedVertices += entry.vertexCount;
     }
@@ -1065,7 +1065,7 @@ export class Viewer {
     let hasGeometry = false;
 
     for (const entry of this.modelEntries.values()) {
-      if (!ids.has(entry.bundle.tile)) {
+      if (!this.#bundleTiles(entry.bundle).some((id) => ids.has(id))) {
         continue;
       }
       entry.object.updateWorldMatrix(true, false);
@@ -1154,7 +1154,12 @@ export class Viewer {
     return this.syncBundles(meshes, ({completed, total}) => onProgress(completed, total));
   }
 
-  async syncBundles(bundles, onProgress = () => {}) {
+  async syncBundles(bundles, onProgress = () => {}, selectedTiles = null) {
+    this.selectedBundleTiles = selectedTiles;
+    // A retained shared bundle can now satisfy a different subset of tiles.
+    this.tileBundleCounts = this.#bundleCountsByTile(
+      [...this.modelEntries.values()].map((entry) => entry.bundle),
+    );
     const desiredBundleIds = new Set(bundles.map((bundle) => bundle.bundle_id));
     this.tileExpectedBundleCounts = this.#bundleCountsByTile(bundles);
     this.#refreshLoadedTileIds();
@@ -1368,7 +1373,7 @@ export class Viewer {
     this.meshMaterials = [];
     this.meshesLoaded = 0;
     this.loadedTileIds.clear();
-    this.tileMeshCounts.clear();
+    this.selectedBundleTiles = null;
     this.tileBundleCounts.clear();
     this.tileExpectedBundleCounts.clear();
     this.modelEntries.clear();
@@ -1553,10 +1558,15 @@ export class Viewer {
       || entry.faceCount >= LARGE_BUNDLE_YIELD_FACE_THRESHOLD;
   }
 
+  #bundleTiles(bundle) {
+    if (!bundle.tile_ids) return [bundle.tile];
+    return bundle.tile_ids.filter((id) => !this.selectedBundleTiles || this.selectedBundleTiles.has(id));
+  }
+
   #bundleCountsByTile(bundles) {
     const counts = new Map();
     for (const bundle of bundles) {
-      counts.set(bundle.tile, (counts.get(bundle.tile) || 0) + 1);
+      for (const id of this.#bundleTiles(bundle)) counts.set(id, (counts.get(id) || 0) + 1);
     }
     return counts;
   }
@@ -1585,10 +1595,9 @@ export class Viewer {
     this.meshMaterials.push(object.material);
     this.meshesLoaded += bundle.mesh_count;
 
-    const nextCount = (this.tileMeshCounts.get(bundle.tile) || 0) + bundle.mesh_count;
-    this.tileMeshCounts.set(bundle.tile, nextCount);
-    const nextBundleCount = (this.tileBundleCounts.get(bundle.tile) || 0) + 1;
-    this.tileBundleCounts.set(bundle.tile, nextBundleCount);
+    for (const id of this.#bundleTiles(bundle)) {
+      this.tileBundleCounts.set(id, (this.tileBundleCounts.get(id) || 0) + 1);
+    }
     this.#refreshLoadedTileIds();
     this.#refreshPerformanceStats();
     return entry;
@@ -1608,17 +1617,10 @@ export class Viewer {
     this.meshMaterials = this.meshMaterials.filter((material) => material !== entry.object.material);
     this.meshesLoaded -= entry.bundle.mesh_count;
 
-    const nextCount = (this.tileMeshCounts.get(entry.bundle.tile) || entry.bundle.mesh_count) - entry.bundle.mesh_count;
-    if (nextCount <= 0) {
-      this.tileMeshCounts.delete(entry.bundle.tile);
-    } else {
-      this.tileMeshCounts.set(entry.bundle.tile, nextCount);
-    }
-    const nextBundleCount = (this.tileBundleCounts.get(entry.bundle.tile) || 1) - 1;
-    if (nextBundleCount <= 0) {
-      this.tileBundleCounts.delete(entry.bundle.tile);
-    } else {
-      this.tileBundleCounts.set(entry.bundle.tile, nextBundleCount);
+    for (const id of this.#bundleTiles(entry.bundle)) {
+      const count = (this.tileBundleCounts.get(id) || 1) - 1;
+      if (count) this.tileBundleCounts.set(id, count);
+      else this.tileBundleCounts.delete(id);
     }
     this.#refreshLoadedTileIds();
     this.#refreshPerformanceStats();

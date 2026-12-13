@@ -150,3 +150,63 @@ def test_local_frame_against_ecef_rotation(lon, lat):
         expected = rotation @ (ecef(*point) - ecef(lon, lat))
         np.testing.assert_allclose(expected, xy, atol=1e-5, rtol=0)
         np.testing.assert_allclose(frame.project(*point), expected, atol=1e-5, rtol=0)
+
+
+def test_concave_building_and_shared_non_owner_filter(tmp_path):
+    from backend.rt.deepmimo_export_worker import _outdoor_receivers
+
+    root = tmp_path / "scene"
+    generate(root, [[[490, 0], [510, 0], [510, 5], [495, 5], [495, 20], [490, 20], [490, 0]]])
+    ids = sorted(load_scene_manifest(root).tiles)
+    points = np.array([[492, 8], [505, 3], [505, 8], [492, 40]], dtype=np.float32)
+    for selection in [ids[:1], ids[1:], ids]:
+        keep, n = _outdoor_receivers(root, selection, points, (489, -1), (512, 42))
+        assert n == 1
+        assert keep.tolist() == [False, False, True, True]
+
+
+def test_cross_tile_los_and_outdoor_export_cpu(tmp_path, monkeypatch):
+    import os
+    import time
+
+    if os.environ.get("OAT_RUN_REAL_RUNTIME_TESTS") != "1":
+        pytest.skip("requires full runtime and LLVM")
+    from backend import config
+    from backend.rt.deepmimo_export_worker import run
+    from backend.rt.runtime import RTRuntime
+    from backend.rt.solve_link import solve_link
+
+    root = tmp_path / "scene"
+    generate(root, [rectangle(490, -5, 40, 10)])
+    runtime = RTRuntime(3.5e9, TileSceneXmlBuilder(root, tmp_path / "xml"))
+    solver = dict(max_depth=1, samples_per_src=64, max_num_paths_per_src=8,
+                  specular_reflection=False, refraction=False)
+    west, east = sorted(load_scene_manifest(root).tiles)
+    for ids in [[west], [west, east]]:
+        runtime.request_scene_selection(ids)
+        deadline = time.monotonic() + 30
+        while runtime.status_dict()["status"] == "loading" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert runtime.status_dict()["status"] == "ready"
+        for x, expected in [(495, 0), (470, 1)]:
+            response = solve_link(runtime, {"tx": {"position": [x, -15, 2]},
+                                            "rx": {"position": [x, 15, 2]}, "solver": solver})
+            assert response["summary"]["los_paths"] == expected
+
+    pair = tmp_path / "pair"
+    result = generate(pair, [rectangle(-50, -50, 10, 10), rectangle(40, 40, 10, 10)])
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "payload.json").write_text(json.dumps({
+        "roi": {"min": [-10, -10], "max": [10, 10]},
+        "tx": {"position": [-15, 10, 2]},
+        "rx_grid": {"spacing": 10, "height": 1, "max_receivers": 100, "chunk_size": 20},
+        "scene": {"tile_ids": result.default_tile_ids},
+        "solver": solver,
+        "export": {"scenario_name": "gba_outdoor"},
+    }))
+    monkeypatch.setattr(config, "SCENE_ROOT", pair)
+    monkeypatch.setattr(config, "DEEPMIMO_CONVERT_SCENE_GEOMETRY", False)
+    run(job)
+    assert json.loads((job / "result.json").read_text())["receiver_count"] == 9
+    assert (job / "dataset.zip").stat().st_size > 0
