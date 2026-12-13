@@ -315,7 +315,8 @@ class GbaDownloadTests(unittest.TestCase):
 
         class Response:
             status = 206
-            headers = {"Content-Length": str(len(payload) - split)}
+            headers = {"Content-Length": str(len(payload) - split), "ETag": '"v1"',
+                       "Content-Range": f"bytes {split}-{len(payload)-1}/{len(payload)}"}
 
             def __init__(self) -> None:
                 self.offset = split
@@ -339,6 +340,7 @@ class GbaDownloadTests(unittest.TestCase):
             target = Path(tmp_dir) / "lod1.json"
             partial = target.with_name("lod1.json.part")
             partial.write_bytes(payload[:split])
+            partial.with_suffix(".part.etag").write_text('"v1"')
             download_file("https://example.invalid/lod1.json", target, opener=opener)
             self.assertFalse(partial.exists())
             self.assertEqual(target.read_bytes(), payload)

@@ -28,11 +28,14 @@ import math
 from pathlib import Path
 import re
 import time
+from uuid import uuid4
 from typing import Callable, Iterable, Iterator
 import urllib.error
 import urllib.request
 
 from backend import config
+from backend.scene.gba_json import records
+from backend.scene.scene_publish import exclusive_writer
 from backend.scene.geojson_buildings import wgs84_to_web_mercator, web_mercator_to_wgs84
 
 
@@ -55,9 +58,6 @@ GBA_DATASET_CITATION = (
 DEFAULT_TILE_INDEX_CACHE = config.GENERATED_ROOT / "gba-cache"
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024
 USER_AGENT = "OpenAirTwin-GBA/1.0 (+https://github.com/HKUOpenSource/OpenAirTwin)"
-_HEIGHT_ENTRY_PATTERN = re.compile(
-    rb'"([^"\\]{1,192})"\s*:\s*\{\s*"height"\s*:\s*([^,}]+?)\s*,\s*"var"\s*:\s*([^}]+?)\s*\}'
-)
 _TILE_ID_PATTERN = re.compile(r"^([ew])(\d{3})_([ns])(\d{2})_([ew])(\d{3})_([ns])(\d{2})$")
 
 
@@ -350,19 +350,29 @@ def download_file(
 
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    with exclusive_writer(destination.with_name(destination.name + ".lock")):
+        return _transfer(url, destination, progress_cb, opener, max_bytes)
+
+
+def _transfer(url, destination, progress_cb, opener, max_bytes):
     partial = destination.with_name(f"{destination.name}.part")
     existing = partial.stat().st_size if partial.is_file() else 0
+    validator = partial.with_suffix(".part.etag")
+    etag = validator.read_text(encoding="utf-8").strip() if validator.is_file() else ""
+    if not etag or etag.startswith("W/"):
+        existing = 0
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     if existing > 0:
+        request.add_header("If-Range", etag)
         request.add_header("Range", f"bytes={existing}-")
         _report(progress_cb, 0.0, f"Resuming {destination.name} at {existing} bytes")
     try:
         response = _open_with(request, opener)
     except urllib.error.HTTPError as exc:
-        if exc.code == 416 and existing > 0:
-            _validate_download(destination=partial, suffix=destination.suffix.lower(), url=url)
-            partial.replace(destination)
-            return destination
+        if exc.code == 416 and existing:
+            # Restart instead of promoting an unverified partial object.
+            validator.unlink(missing_ok=True)
+            return _transfer(url, destination, progress_cb, opener, max_bytes)
         raise GbaSourceError(f"Could not download {url}: HTTP {exc.code} {exc.reason}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise GbaSourceError(f"Could not download {url}: {exc}") from exc
@@ -375,9 +385,26 @@ def download_file(
             total = int(total_text) if total_text is not None else 0
         except (TypeError, ValueError):
             total = 0
-        if status == 200 and existing > 0:
+        current_tag = headers.get("ETag", "")
+        if status == 206:
+            span = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", headers.get("Content-Range", ""))
+            if not existing or not span or current_tag != etag:
+                validator.unlink(missing_ok=True)
+                raise GbaSourceError("Unverified partial download. Retry from the beginning")
+            start, end, size = map(int, span.groups())
+            if start != existing or end + 1 != size or (total and total != size - start):
+                validator.unlink(missing_ok=True)
+                raise GbaSourceError("Unexpected Content-Range")
+            total = size - start
+        elif status == 200:
             existing = 0
-        write_mode = "ab" if status == 206 and existing > 0 else "wb"
+            validator.unlink(missing_ok=True)
+            partial.write_bytes(b"")
+            if current_tag and not current_tag.startswith("W/"):
+                validator.write_text(current_tag, encoding="utf-8")
+        else:
+            raise GbaSourceError(f"Unexpected HTTP status {status}")
+        write_mode = "ab" if existing else "wb"
         downloaded = existing
         if total and max_bytes is not None and existing + total > max_bytes:
             raise GbaSourceError(
@@ -414,13 +441,14 @@ def download_file(
         except Exception:
             # Keep the .part file for an explicit retry/resume.
             raise
-    if total and downloaded < existing + total and status == 206:
+    if total and downloaded != existing + total:
         # A truncated range transfer stays partial and is retried next run.
         raise GbaSourceError(
             f"Incomplete download for {url}: {downloaded} of {existing + total} bytes"
         )
     _validate_download(destination=partial, suffix=destination.suffix.lower(), url=url)
     partial.replace(destination)
+    validator.unlink(missing_ok=True)
     _report(progress_cb, 1.0, f"Cached {destination.name}")
     return destination
 
@@ -457,7 +485,7 @@ def _validate_download(*, destination: Path, suffix: str, url: str) -> None:
 def _cached_json_is_usable(path: Path) -> bool:
     try:
         with open(path, "rb") as handle:
-            head = handle.read(1).lstrip()
+            head = handle.read(512).lstrip()
             handle.seek(0, 2)
             size = handle.tell()
             handle.seek(max(0, size - 64))
@@ -496,23 +524,8 @@ def fetch_gba_tile_files(
 
 
 def iter_geojson_features(path: Path) -> Iterator[dict]:
-    """Yield features from the official line-delimited GBA GeoJSON files."""
-
-    with open(path, "r", encoding="utf-8") as handle:
-        for line in handle:
-            stripped = line.strip()
-            if not stripped.startswith("{"):
-                continue
-            # Official files are line-delimited JSON with a trailing comma
-            # after every feature except the last one in the array.
-            if stripped.endswith(","):
-                stripped = stripped[:-1]
-            try:
-                payload = json.loads(stripped)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(payload, dict) and payload.get("type") == "Feature":
-                yield payload
+    for _, feature in records(Path(path), geojson=True):
+        yield feature
 
 
 def feature_key(properties: dict) -> str:
@@ -587,39 +600,13 @@ def read_selected_heights(
     if not keys:
         return {}
     heights: dict[str, tuple[float, float]] = {}
-    total = Path(path).stat().st_size
-    read_bytes = 0
-    buffer = b""
-    with open(path, "rb") as handle:
-        while True:
-            chunk = handle.read(chunk_bytes)
-            if not chunk:
-                break
-            read_bytes += len(chunk)
-            buffer += chunk
-            last_end = 0
-            for match in _HEIGHT_ENTRY_PATTERN.finditer(buffer):
-                last_end = match.end()
-                try:
-                    key = match.group(1).decode("utf-8")
-                except UnicodeDecodeError:
-                    continue
-                if key not in keys:
-                    continue
-                height = _coerce_float(match.group(2))
-                variance = _coerce_float(match.group(3))
-                if height is None:
-                    continue
-                heights[key] = (height, variance if variance is not None else -999.0)
-            buffer = buffer[last_end:]
-            if len(buffer) > 65536:
-                buffer = buffer[-65536:]
-            if progress_cb and total:
-                _report(
-                    progress_cb,
-                    min(0.99, read_bytes / total),
-                    f"Reading GBA heights: {read_bytes / (1024 * 1024):.1f} MB",
-                )
+    for key, entry in records(Path(path), geojson=False, chunk_size=chunk_bytes):
+        if key not in keys:
+            continue
+        height = _coerce_float(entry["height"])
+        variance = _coerce_float(entry.get("var"))
+        if height is not None:
+            heights[key] = (height, variance if variance is not None else -999.0)
     _report(progress_cb, 1.0, "GBA height index parsed")
     return heights
 
@@ -724,9 +711,13 @@ def merge_gba_tile(
         "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::3857"}},
         "features": features,
     }
-    temporary = output_path.with_name(f"{output_path.name}.tmp")
-    temporary.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    temporary.replace(output_path)
+    temp = output_path.with_name(f"{output_path.name}.{uuid4().hex}.tmp")
+    try:
+        with temp.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, separators=(",", ":"), allow_nan=False)
+        temp.replace(output_path)
+    finally:
+        temp.unlink(missing_ok=True)
     _report(progress_cb, 1.0, f"Merged {len(features):,} GBA buildings")
     return GbaMergeResult(
         geojson_path=output_path,

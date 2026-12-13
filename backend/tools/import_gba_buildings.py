@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import json
+import hashlib
+import tempfile
 from pathlib import Path
 import re
 
 from backend import config
+from backend.scene.scene_publish import check_destination
 from backend.scene.gba_source import (
     DEFAULT_TILE_INDEX_CACHE,
     GBA_DATASET_CITATION,
@@ -144,23 +146,15 @@ def _selection(args: argparse.Namespace) -> GbaSelection:
     return GbaSelection.from_center_radius_m(args.lon, args.lat, args.radius_m)
 
 
-def _write_metadata(scene_root: Path, gba: dict[str, object], *, merged_geojson: Path) -> None:
-    path = Path(scene_root) / "scene_metadata.json"
-    try:
-        metadata = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"Could not update {path}: {exc}") from exc
-    metadata["source"] = "GlobalBuildingAtlas official dataset"
-    metadata["source_geojson"] = str(merged_geojson)
-    metadata["gba"] = gba
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-    temporary.replace(path)
-
-
 def _run(args: argparse.Namespace) -> None:
     try:
         selection = _selection(args)
+        root = check_destination(args.scene_root, args.replace)
+        cache = args.cache_dir.resolve()
+        if root.is_relative_to(cache) or cache.is_relative_to(root):
+            raise ValueError("Scene and download cache must be separate directories")
+        if args.scene_id is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", args.scene_id):
+            raise ValueError("--scene-id must use 1-96 ASCII letters, digits, underscores or hyphens")
         if args.max_buildings is not None and int(args.max_buildings) <= 0:
             raise ValueError("--max-buildings must be positive")
         if args.tile_size_m < 100.0 or args.tile_size_m > 50000.0:
@@ -195,15 +189,27 @@ def _run(args: argparse.Namespace) -> None:
 
     scene_id = args.scene_id or _slug(f"gba_{tiles[0].tile_id}")
     label = args.label or f"GlobalBuildingAtlas {', '.join(tile.tile_id for tile in tiles)}"
-    merged_path = Path(args.cache_dir) / "merged" / f"{scene_id}.geojson"
-    merge = merge_gba_tile(
-        selection=selection,
-        tiles=tiles,
-        files_by_tile=files_by_tile,
-        output_path=merged_path,
-        include_odbl=args.include_odbl,
-        max_features=args.max_buildings,
-        progress_cb=progress,
+    merged_dir = cache / "merged"
+    merged_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=merged_dir) as temp:
+        merge = merge_gba_tile(
+            selection=selection,
+            tiles=tiles,
+            files_by_tile=files_by_tile,
+            output_path=Path(temp) / "scene.geojson",
+            include_odbl=args.include_odbl,
+            max_features=args.max_buildings,
+            progress_cb=progress,
+        )
+        with merge.geojson_path.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        merged_path = merged_dir / f"{scene_id}-{digest}.geojson"
+        merge.geojson_path.replace(merged_path)
+    provenance = gba_metadata(tiles=tiles, include_odbl=args.include_odbl)
+    provenance.update(
+        merged_sha256=digest, max_buildings=args.max_buildings,
+        selection_wgs84=[selection.west, selection.south, selection.east, selection.north],
+        height_count=merge.height_count, source_counts=merge.source_counts,
     )
     print(
         f"Merged    : {merge.feature_count:,} buildings "
@@ -219,6 +225,7 @@ def _run(args: argparse.Namespace) -> None:
     result = import_geojson_buildings(
         GeoJsonBuildOptions(
             input_path=merged_path,
+            gba=provenance,
             scene_root=args.scene_root,
             tile_size_m=args.tile_size_m,
             center_lon=center_lon,
@@ -234,11 +241,6 @@ def _run(args: argparse.Namespace) -> None:
             place_label=args.place_label or label,
         ),
         progress_cb=progress,
-    )
-    _write_metadata(
-        result.scene_root,
-        gba_metadata(tiles=tiles, include_odbl=args.include_odbl),
-        merged_geojson=merged_path,
     )
 
     print()
