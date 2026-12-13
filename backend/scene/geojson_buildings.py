@@ -33,7 +33,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from backend.scene.building_index import intersecting_cells, write_footprints
+from backend.scene.building_index import intersecting_cells, verify_building_files, write_footprints
 from backend.scene.gba_json import records
 from backend.scene.geodesy import LocalFrame, web_mercator_to_wgs84, wgs84_to_web_mercator
 from backend.scene.scene_publish import stage_scene
@@ -604,7 +604,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         from backend.scene.lod1_quality import AtlasQuality
         quality = AtlasQuality(options.refine)
 
-    def store(cells, solids, lengths, repaired):
+    def store(cells, solids, lengths, repaired, members=1):
         nonlocal building_count, repaired_count
         if cells not in groups:
             for cell in cells:
@@ -618,11 +618,11 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
             group.ring_lengths.append(ring_lengths)
             group.vertex_count += len(vertices)
         for cell in cells:
-            tiles[cell].building_count += 1
-        building_count += 1
+            tiles[cell].building_count += members
+        building_count += members
         repaired_count += int(repaired)
 
-    def rebuild(item, candidate):
+    def accepts(expected, candidate):
         # Never change which tile selections load a building. Round-trip the
         # proposed mesh back to the grid's source CRS before accepting it.
         rings = [list(r.coords)[:-1] for r in (candidate.exterior, *candidate.interiors)]
@@ -631,8 +631,12 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
             cells = grid.cells(source_rings)
         else:
             cells = tuple(sorted(intersecting_cells(rings[0], tile_size, rings[1:])))
-        if cells != item.cells:
+        return cells == expected
+
+    def rebuild(item, candidate):
+        if not accepts(item.cells, candidate):
             return False
+        rings = [list(r.coords)[:-1] for r in (candidate.exterior, *candidate.interiors)]
         solid = _extrude_polygon(rings, item.height, refine=True)
         if solid is None:
             return False
@@ -692,8 +696,8 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
             message = "Checking neighbouring buildings" if i < total else "Validating building solids"
             _report(progress_cb, 0.30 + 0.35 * i / (2 * total), message)
 
-        for item in quality.finish(rebuild, checking):
-            store(item.cells, item.solids, item.lengths, item.repaired)
+        for item in quality.finish(rebuild, checking, accepts):
+            store(item.cells, item.solids, item.lengths, item.repaired, item.members)
         quality.buildings.clear()
 
     if not tiles:
@@ -740,6 +744,9 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
             faces = np.concatenate(group.faces, axis=0)
             _write_ply(scene_root / path, vertices, faces)
             write_footprints(scene_root / path, group.vertices, group.ring_lengths)
+            if quality:
+                verify_building_files(scene_root / path, vertices, faces, group.vertices, group.ring_lengths)
+                quality.summary["checked_meshes"] += 1
             vertex_count += len(vertices)
             triangle_count += len(faces)
             mesh_records.append({

@@ -12,6 +12,9 @@ import numpy as np
 import shapely
 from shapely.errors import GEOSException
 
+from backend.scene.lod1_layers import (
+    MAX_MEMBERS, SLIVER, KeepOriginal, Shell, build_shell, components, minimum_angle_sine,
+)
 from backend.scene.lod1_overlap import (
     AREA_EPSILON, SNAP_M, compatible, corner_candidates, covers,
     shared_corner, shared_wall, union_area, wall_candidates,
@@ -22,7 +25,6 @@ MAX_AREA_FRACTION = 0.005
 SHORT_EDGE = 0.20
 NEAR_STRAIGHT = math.sin(math.radians(1))
 NEAR_RIGHT = math.radians(3)
-SLIVER = math.sin(math.radians(5))
 MAX_EXAMPLES = 100
 CLEARANCE = 2 * MAX_SHIFT + 0.01
 MAX_PAIRS = 1_000_000
@@ -42,6 +44,8 @@ class Building:
     height_kind: str
     source: shapely.Polygon
     source_id: str | int | None
+    members: int = 1
+    shell: Shell | None = None
 
 
 def _turn(a, b, c):
@@ -128,19 +132,10 @@ def _checked_change(original, proposed):
     return shift, fraction
 
 
-def _quality(triangles):
-    """Sine of the smallest angle for each triangle (all coordinates in metres)."""
-    sides = np.linalg.norm(triangles - np.roll(triangles, 1, axis=1), axis=2)
-    sides.sort(axis=1)
-    u = triangles[:, 1] - triangles[:, 0]
-    v = triangles[:, 2] - triangles[:, 0]
-    return abs(u[:, 0]*v[:, 1] - u[:, 1]*v[:, 0]) / (sides[:, 1]*sides[:, 2])
-
-
-def check_solid(vertices, faces, area, holes):
-    """Fail closed before publishing a mesh whose caps, edges or volume disagree."""
+def _surface(vertices, faces, holes):
+    """Validate a closed orientable surface and its Euler characteristic."""
     count = len(vertices)
-    if (vertices.ndim != 2 or vertices.shape[1] != 3 or not count or count % 2
+    if (vertices.ndim != 2 or vertices.shape[1] != 3 or not count
             or faces.ndim != 2 or faces.shape[1] != 3 or not len(faces) or len(faces) % 2
             or not np.issubdtype(faces.dtype, np.integer) or faces.min() < 0 or faces.max() >= count
             or not np.isfinite(vertices).all()
@@ -157,18 +152,62 @@ def check_solid(vertices, faces, area, holes):
     triangles = vertices[faces].astype(np.float64)
     a, b, c = triangles.transpose(1, 0, 2)
     normal = np.cross(b-a, c-a)
-    roof = normal[:, 2] > 0
+    if np.any(~normal.any(axis=1)):
+        raise ValueError("Degenerate LoD1 face")
+    return triangles, normal[:, 2]
+
+
+def check_solid(vertices, faces, area, holes):
+    """Fail closed before publishing a prism whose caps or volume disagree."""
+    triangles, nz = _surface(vertices, faces, holes)
+    roof = nz > 0
     height = float(vertices[-1, 2])
-    volume = np.dot(normal[:, 2], a[:, 2]) / 2
+    volume = np.dot(nz, triangles[:, 0, 2]) / 2
     base, top = np.split(vertices, 2)
-    if (height <= 0 or np.any(~normal.any(axis=1))
+    if (height <= 0
             or not np.array_equal(base[:, :2], top[:, :2])
             or np.any(base[:, 2] != 0) or np.any(top[:, 2] != height)
             or np.any(triangles[roof, :, 2] != height)
-            or np.any(triangles[normal[:, 2] < 0, :, 2] != 0)
+            or np.any(triangles[nz < 0, :, 2] != 0)
             or not math.isclose(volume, area * height, rel_tol=1e-6, abs_tol=1e-6)):
         raise ValueError("Invalid LoD1 orientation or volume")
-    return int(np.count_nonzero(_quality(triangles[roof, :, :2]) < SLIVER))
+    return int(np.count_nonzero(minimum_angle_sine(triangles[roof, :, :2]) < SLIVER))
+
+
+def check_shell(shell):
+    """Validate a stepped envelope independently of the roof construction."""
+    from backend.scene.tile_bundles import _deduplicate_triangles
+
+    vertices, faces = shell.vertices, shell.faces
+    try:
+        triangles, nz = _surface(vertices, faces, len(shell.footprint.interiors))
+    except ValueError as exc:
+        raise KeepOriginal("topology") from exc
+    roof = nz > 0
+    floor = nz < 0
+    levels = triangles[roof, :, 2]
+    a, b, c = triangles[nz == 0].transpose(1, 0, 2)
+    wall_area = np.linalg.norm(np.cross(b-a, c-a), axis=1).sum() / 2
+    if (not np.all(levels == levels[:, :1]) or np.any(triangles[floor, :, 2] != 0)
+            or set(levels[:, 0]) != set(shell.levels)
+            or not math.isclose(nz[roof].sum()/2, shell.footprint.area, rel_tol=1e-6)
+            or not math.isclose(-nz[floor].sum()/2, shell.footprint.area, rel_tol=1e-6)
+            or not math.isclose(np.dot(nz[roof], levels[:, 0])/2, shell.volume, rel_tol=1e-4)
+            or not math.isclose(wall_area, shell.wall_area, rel_tol=1e-4)
+            or len(_deduplicate_triangles(vertices, faces)) != len(faces)):
+        raise KeepOriginal("surface")
+    return int(np.count_nonzero(minimum_angle_sine(triangles[roof, :, :2]) < SLIVER))
+
+
+def _check_render_contact(shell, neighbour):
+    """A new wall must survive GLB deduplication with adjacent solids."""
+    from backend.scene.tile_bundles import _deduplicate_triangles
+
+    for vertices, faces in neighbour.solids:
+        combined = np.concatenate((vertices, shell.vertices))
+        indices = np.concatenate((faces, shell.faces + len(vertices)))
+        if len(_deduplicate_triangles(combined, indices)) != len(indices):
+            raise KeepOriginal("neighbour")
 
 
 def _trial_pair(pair, candidates, rebuild):
@@ -198,7 +237,9 @@ class AtlasQuality:
         self.examples = []
         self.height_examples = []
         self.summary = dict(
-            version=2, covered_solids=0, aligned_pairs=0, snapped_corners=0,
+            version=3, layered_groups=0, layered_buildings=0, hidden_roof_m2=0.0,
+            checked_meshes=0, retained_reasons={},
+            covered_solids=0, aligned_pairs=0, snapped_corners=0,
             resolved_overlaps=0, overlap_area_m2=0.0,
             refined=refine, adjusted=0, squared=0, vertices_removed=0,
             duplicates=0, merged=0, overlaps=0, contained=0, shared_walls=0,
@@ -362,8 +403,7 @@ class AtlasQuality:
                                      source_id=lost.source_id, kept_id=kept.source_id,
                                      heights_m=[lost.height, kept.height], overlap_m2=lost.shape.area))
         self.summary["covered_solids"] = len(covered)
-        self.summary["shared_walls"] = sum(a not in covered and b not in covered for a, b in contacts)
-        return degrees, overlaps, set(covered)
+        return degrees, overlaps, set(covered), contacts
 
     def _resolve(self, degrees, overlaps, removed, rebuild, progress):
         items = self.buildings
@@ -392,19 +432,98 @@ class AtlasQuality:
                             continue
                 except GEOSException:
                     pass  # Keep and report the original pair.
-            self.summary["overlaps"] += 1
-            self.summary["contained"] += int(contained)
-            if len(self.examples) < MAX_EXAMPLES:
-                self.examples.append(dict(sources=[a.ref, b.ref], area_m2=area,
-                                          heights_m=[a.height, b.height], contained=contained))
-            yield a.shape.intersection(b.shape)
+            yield i, j, area
 
-    def finish(self, rebuild, progress):
+    def _height_flag(self, item):
+        self.summary["low"] += int(item.height < 1)
+        if (item.height_kind != "source" or item.height < 1) and len(self.height_examples) < MAX_EXAMPLES:
+            self.height_examples.append(dict(source=item.ref, height_m=item.height, kind=item.height_kind))
+
+    def _compose(self, members, pairs, accepts, tree, owners):
+        if len(members) > MAX_MEMBERS:
+            raise KeepOriginal("complexity")
+        items = self.buildings
+        parts = [items[i] for i in members]
+        if (len(parts) == 2 and pairs[0][2] <= min(MAX_OVERLAP_M2,
+                MAX_OVERLAP_FRACTION * min(b.shape.area for b in parts))):
+            raise KeepOriginal("small_seam")
+        if any(not items[i].source.is_valid or not items[j].source.is_valid
+               or items[i].source.intersection(items[j].source).area <= 0 for i, j, _ in pairs):
+            raise KeepOriginal("source")
+        shell = build_shell(parts)
+        before = sum(check_solid(*p.solids[0], p.shape.area, len(p.shape.interiors)) for p in parts)
+        if check_shell(shell) > before:
+            shell = build_shell(parts, balance=True)
+            if check_shell(shell) > before:
+                raise KeepOriginal("thin_roofs")
+        if not accepts(parts[0].cells, shell.footprint):
+            raise KeepOriginal("tile_membership")
+        # A rounded junction must not open, close or alter a contact outside
+        # this component. Check previously accepted neighbours as well.
+        occupied = shapely.union_all([p.shape for p in parts])
+        nearby = tree.query(occupied, predicate="dwithin", distance=0.01)
+        for index in {owners.get(i, i) for i in nearby}.difference(members):
+            neighbour = items[index]
+            if not occupied.intersection(neighbour.shape).equals(shell.footprint.intersection(neighbour.shape)):
+                raise KeepOriginal("neighbour")
+            if neighbour.cells == parts[0].cells:
+                _check_render_contact(shell, neighbour)
+        self.changes.append(dict(action="layer", sources=[p.ref for p in parts],
+                                 source_ids=[p.source_id for p in parts], heights_m=[p.height for p in parts],
+                                 roof_levels_m=shell.levels, hidden_roof_m2=shell.hidden_roof_m2,
+                                 volume_m3=shell.volume, pairs=len(pairs)))
+        self.summary["layered_groups"] += 1
+        self.summary["layered_buildings"] += len(members)
+        self.summary["hidden_roof_m2"] += shell.hidden_roof_m2
+        for part in parts[1:]:
+            self._height_flag(part)
+        items[members[0]] = replace(parts[0], shape=shell.footprint, members=len(parts), shell=shell,
+                                     solids=[(shell.vertices, shell.faces)], lengths=[shell.lengths])
+
+    def _layers(self, pairs, removed, contacts, accepts, progress):
+        items = self.buildings
+        owners = {}
+        tree = shapely.STRtree([None if i in removed else b.shape for i, b in enumerate(items)])
+        for n, (members, group) in enumerate(components(pairs)):
+            if n % 25 == 0:
+                progress(len(items), len(items))
+            reason = "original"
+            if self.summary["refined"]:
+                try:
+                    self._compose(members, group, accepts, tree, owners)
+                except KeepOriginal as exc:
+                    reason = str(exc)
+                except GEOSException:
+                    reason = "topology"
+                else:
+                    removed.update(members[1:])
+                    owners.update((i, members[0]) for i in members[1:])
+                    continue
+            reasons = self.summary["retained_reasons"]
+            reasons[reason] = reasons.get(reason, 0) + len(group)
+            for i, j, area in group:
+                a, b = items[i], items[j]
+                contained = area >= min(a.shape.area, b.shape.area) - AREA_EPSILON
+                self.summary["overlaps"] += 1
+                self.summary["contained"] += int(contained)
+                if len(self.examples) < MAX_EXAMPLES:
+                    self.examples.append(dict(sources=[a.ref, b.ref], area_m2=area, reason=reason,
+                                              heights_m=[a.height, b.height], contained=contained))
+                yield a.shape.intersection(b.shape)
+        walls = set()
+        for i, j in contacts:
+            a, b = owners.get(i, i), owners.get(j, j)
+            if a != b and a not in removed and b not in removed:
+                walls.add(tuple(sorted((a, b))))
+        self.summary["shared_walls"] += len(walls)
+
+    def finish(self, rebuild, progress, accepts):
         if self.summary["refined"]:
             self._deduplicate()
         items = self.buildings
-        degrees, overlaps, removed = self._relationships(rebuild, progress)
-        residual = self._resolve(degrees, overlaps, removed, rebuild, progress)
+        degrees, overlaps, removed, contacts = self._relationships(rebuild, progress)
+        pairs = list(self._resolve(degrees, overlaps, removed, rebuild, progress))
+        residual = self._layers(pairs, removed, contacts, accepts, progress)
         self.summary["overlap_area_m2"] = union_area(residual)
         self.summary["resolved_overlaps"] = len(overlaps) - self.summary["overlaps"]
 
@@ -415,12 +534,11 @@ class AtlasQuality:
                 progress(len(items)+i, len(items))
             if item.height_kind != "source":
                 self.summary[item.height_kind] += 1
-            self.summary["low"] += int(item.height < 1)
-            if (item.height_kind != "source" or item.height < 1) and len(self.height_examples) < MAX_EXAMPLES:
-                self.height_examples.append(dict(source=item.ref, height_m=item.height, kind=item.height_kind))
+            self._height_flag(item)
             polygons = shapely.get_parts(item.shape) if item.repaired else [item.shape]
             for poly, (vertices, faces) in zip(polygons, item.solids, strict=True):
                 self.summary["solids"] += 1
                 self.summary["courtyards"] += len(poly.interiors)
-                self.summary["thin_roofs"] += check_solid(vertices, faces, poly.area, len(poly.interiors))
+                self.summary["thin_roofs"] += (check_shell(item.shell) if item.shell else
+                                               check_solid(vertices, faces, poly.area, len(poly.interiors)))
             yield item

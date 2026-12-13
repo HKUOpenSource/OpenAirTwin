@@ -34,7 +34,9 @@ def generate(root, footprints, refine=True):
     meta = json.loads((root / "scene_metadata.json").read_text())
     assert meta["lod1_quality"] == report["summary"]
     assert report["generation_id"] == meta["generation_id"]
-    assert result.building_count == report["summary"]["solids"]
+    q = report["summary"]
+    assert result.building_count == q["solids"] + q["layered_buildings"] - q["layered_groups"]
+    assert q["checked_meshes"] == len(list(root.rglob("*_buildings.ply")))
     return report
 
 
@@ -84,12 +86,12 @@ def test_neighbours_heights_and_source_references(tmp_path):
     report = generate(tmp_path / "scene", footprints)
     q = report["summary"]
     assert q["duplicates"] == q["merged"] == q["covered_solids"] == q["aligned_pairs"] == 1
-    assert q["shared_walls"] == 2 and q["resolved_overlaps"] == 3
-    assert q["overlaps"] == 3 and q["contained"] == 1 and q["solids"] == len(footprints)-3
+    assert q["shared_walls"] == 2 and q["resolved_overlaps"] == 4
+    assert q["overlaps"] == 2 and q["contained"] == 0 and q["solids"] == len(footprints)-4
     assert report["changes"][0] == dict(action="duplicate", source=[2, 1], kept=[1, 1])
-    assert [c["action"] for c in report["changes"][1:]] == ["covered", "union", "align"]
-    assert len(report["overlap_examples"]) == 3
-    assert report["overlap_examples"][0]["heights_m"] == [10, 90]
+    assert [c["action"] for c in report["changes"][1:]] == ["covered", "union", "align", "layer"]
+    assert len(report["overlap_examples"]) == 2
+    assert report["changes"][-1]["heights_m"] == [10, 90]
     original = generate(tmp_path / "original", footprints, refine=False)
     assert not original["changes"] and original["summary"]["overlaps"] == 7
 
@@ -164,7 +166,10 @@ def test_courtyard_tower_and_partial_protrusion_are_not_suppressed(tmp_path):
         (25, rect(100)), (5, rect(119, 3, 1.01, 2)),              # protruding
     ])
     q = report["summary"]
-    assert q["covered_solids"] == 1 and q["courtyards"] == 1 and q["overlaps"] == 3
+    assert q["covered_solids"] == 1 and q["courtyards"] == 1 and q["overlaps"] == 2
+    assert q["retained_reasons"] == {"courtyard": 1, "thin_roofs": 1}
+    assert report["changes"][-1]["roof_levels_m"] == [55, 40]
+    assert max(p.bounds[2] for p in indexed(tmp_path / "scene")) > 120
     assert report["changes"][0]["source_id"] == "id-4" and report["changes"][0]["kept_id"] == "id-1"
 
 
@@ -238,3 +243,126 @@ def test_reject_wall_if_junction_creates_sliver_in_opposite_roof(tmp_path):
     report = generate(tmp_path / "scene", [(8, rect(19.96, 0.06, 12, 8)), (25, rect(0))])
     q = report["summary"]
     assert not report["changes"] and q["overlaps"] == 1 and q["thin_roofs"] == 0
+
+
+def test_podium_tower_has_one_floor_and_only_exposed_walls_in_ply_and_glb(tmp_path):
+    from backend.scene.tile_bundles import ensure_tile_bundle
+    from backend.scene.xml_catalog import load_scene_manifest
+
+    blocks = [(10, rect(0, 0, 40, 40)), (40, rect(10, 10, 20, 20))]
+    original, root = tmp_path / "before", tmp_path / "after"
+    generate(original, blocks, refine=False)
+    base, tower = indexed(original)
+    report = generate(root, blocks)
+    q = report["summary"]
+    assert q["layered_groups"] == q["solids"] == q["resolved_overlaps"] == 1
+    assert q["layered_buildings"] == 2 and q["retained_reasons"] == {}
+    assert q["hidden_roof_m2"] == pytest.approx(tower.area)
+    change, = report["changes"]
+    assert change["sources"] == [[1, 1], [2, 1]] and change["source_ids"] == ["id-1", "id-2"]
+    assert change["roof_levels_m"] == [40, 10]
+    footprint, = indexed(root)
+    assert footprint.equals(base)
+    mesh = trimesh.load(next(root.rglob("*_buildings.ply")), process=False)
+    assert mesh.is_volume and mesh.euler_number == 2
+    assert mesh.volume == pytest.approx(base.area*10 + tower.area*30)
+    assert mesh.volume == pytest.approx(change["volume_m3"])
+    assert mesh.area == pytest.approx(base.area*2 + base.length*10 + tower.length*30)
+    for height, area in [(0, base.area), (10, base.area-tower.area), (40, tower.area)]:
+        assert mesh.area_faces[(mesh.triangles[:, :, 2] == height).all(axis=1)].sum() == pytest.approx(area)
+    bundle, = [b for b in load_scene_manifest(root).bundles if b.category == "BUILDING"]
+    result = ensure_tile_bundle(root, bundle, compress=False)
+    rendered = trimesh.load(result.bundle_path, force="mesh", process=False)
+    np.testing.assert_array_equal(rendered.vertices, mesh.vertices)
+    np.testing.assert_array_equal(rendered.faces, mesh.faces)
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 0, 1), (1, 2, 0)])
+def test_triple_coverage_at_a_vertical_junction_is_order_independent(tmp_path, order):
+    parts = [(5, rect(0, 0, 30, 30)), (15, rect(10, 0, 15, 20)), (25, rect(10, 10, 10, 15))]
+    before, root = tmp_path / "before", tmp_path / "after"
+    generate(before, parts, refine=False)
+    base, middle, high = indexed(before)
+    report = generate(root, [parts[i] for i in order])
+    q = report["summary"]
+    assert q["layered_groups"] == q["solids"] == 1
+    assert q["resolved_overlaps"] == q["layered_buildings"] == 3
+    assert not q["overlaps"] and not q["overlap_area_m2"]
+    assert q["hidden_roof_m2"] == pytest.approx(middle.area + high.area)
+    mesh = trimesh.load(next(root.rglob("*_buildings.ply")), process=False)
+    assert mesh.is_volume and mesh.euler_number == 2
+    assert mesh.volume == pytest.approx(base.area*5 + middle.union(high).area*10 + high.area*10)
+    assert indexed(root)[0].equals(base)
+
+
+def test_one_unreliable_height_keeps_the_whole_component(tmp_path):
+    report = generate(tmp_path / "scene", [(10, rect(0)), (25, rect(10)), (None, rect(25))])
+    q = report["summary"]
+    assert not report["changes"] and q["solids"] == 3 and q["fallback"] == 1
+    assert q["retained_reasons"] == {"source": 2}
+    assert [item["reason"] for item in report["overlap_examples"]] == ["source", "source"]
+
+
+def test_invalid_shell_retains_all_sources_and_index_corruption_blocks_publication(tmp_path, monkeypatch):
+    from backend.scene import geojson_buildings as geo, lod1_quality as quality
+
+    blocks = [(10, rect(0, 0, 40, 40)), (40, rect(10, 10, 20, 20))]
+    real_build = quality.build_shell
+
+    def corrupt_volume(*args, **kwargs):
+        shell = real_build(*args, **kwargs)
+        shell.volume *= 2
+        return shell
+
+    with monkeypatch.context() as patch:
+        patch.setattr(quality, "build_shell", corrupt_volume)
+        q = generate(tmp_path / "fallback", blocks)["summary"]
+        assert q["solids"] == 2 and q["retained_reasons"] == {"surface": 1}
+
+    root = tmp_path / "preserved"
+    generate(root, blocks)
+    saved = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    write = geo.write_footprints
+
+    def corrupt_index(path, solids, lengths):
+        write(path, solids, lengths)
+        index = path.with_suffix(".npz")
+        with np.load(index) as data:
+            arrays = dict(data)
+        arrays["points"] = np.roll(arrays["points"], 1, axis=0)
+        np.savez(index, **arrays)
+
+    monkeypatch.setattr(geo, "write_footprints", corrupt_index)
+    with pytest.raises(ValueError, match="ground rings"):
+        import_geojson_buildings(GeoJsonBuildOptions(
+            tmp_path / "blocks.geojson", root, center_lon=0, center_lat=0, replace=True, include_ground=False,
+            gba={"selection_wgs84": [-0.003, -0.003, 0.003, 0.003]},
+        ))
+    assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == saved
+
+
+def test_party_wall_between_a_stepped_shell_and_ordinary_prism_survives_glb(tmp_path):
+    from backend.scene.tile_bundles import ensure_tile_bundle
+    from backend.scene.xml_catalog import load_scene_manifest
+
+    root = tmp_path / "row"
+    report = generate(root, [(10, rect(-20, 0, 20, 40)), (10, rect(0, 0, 40, 40)),
+                             (40, rect(10, 10, 20, 20))])
+    q = report["summary"]
+    assert q["layered_groups"] == q["shared_walls"] == 1
+    mesh = trimesh.load(next(root.rglob("*_buildings.ply")), process=False)
+    bundle, = [b for b in load_scene_manifest(root).bundles if b.category == "BUILDING"]
+    built = ensure_tile_bundle(root, bundle, compress=False)
+    assert built.face_count == len(mesh.faces)
+    assert trimesh.load(built.bundle_path, force="mesh", process=False).is_volume
+
+
+def test_layering_rejects_courtyard_touching_the_exterior_at_one_point(tmp_path):
+    # The upper wing crosses the left arm of the U and touches the right
+    # arm at its tip. Joining them would put four walls on one vertical edge.
+    base = [(0, 0), (40, 0), (40, 40), (30, 40), (30, 10), (10, 10), (10, 40), (0, 40)]
+    wing = [(5, 20), (25, 20), (30, 25), (25, 30), (5, 30)]
+    report = generate(tmp_path / "point", [(10, base), (20, wing)])
+    q = report["summary"]
+    assert q["retained_reasons"] == {"topology": 1}
+    assert not report["changes"] and q["solids"] == 2

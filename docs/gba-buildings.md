@@ -62,9 +62,10 @@ The library lives under `OAT_GENERATED_ROOT` (normally `generated/`). New
 scenes are published under `world-scenes/` only after validation. Identical
 areas, access modes, ODbL choices and refinement settings reuse the prepared
 scene regardless of its label. A new refinement version or a change to the
-refinement setting creates a second scene. Existing **Refined v1** scenes
-stay available. Review the same area with **Refine footprints** enabled
-to create a version with overlap repair. If the first scene's complete
+refinement setting creates a second scene. Existing **Refined v1** and
+**Refined v2** scenes stay available. Review the same area with **Refine
+footprints** enabled to build a **Refined** scene with stepped roofs (v3).
+If the first scene's complete
 merged GeoJSON is still cached,
 **Prepare from cache** verifies its SHA-256 and gives the second scene its
 own copy. A failed verification stops preparation. Missing inputs require a
@@ -407,8 +408,10 @@ basemap is visible or hidden. Keep receiver grids within the loaded area.
 ### LoD1 footprint refinement and quality checks
 
 Open **My scenes → Manage → Scene details → Geometry quality**. Expand
-**View metrics** to check adjustments, height handling and unresolved
-geometry. Scenes created before quality reporting have no report.
+**Why overlaps remain** for retained pairs grouped by reason. **View
+metrics** shows the number of buildings in layered groups, hidden roof
+area, mesh checks and height flags. Scenes created before quality reporting
+have no report.
 The GBA command-line importer also enables refinement by default.
 Pass `--no-refine` to retain the
 existing projection, repair and extrusion pipeline with quality checks.
@@ -429,7 +432,7 @@ existing projection, repair and extrusion pipeline with quality checks.
   coordinates and has no interior rings. Both require reliable heights,
   identical tile membership and unrepaired geometry. Courtyard holes in
   the outer polygon count as open space. A taller tower stays in place.
-- A partial overlap can be repaired when it covers at most 1 m² and 1%
+- A seam between two buildings can be aligned when it covers at most 1 m² and 1%
   of the smaller footprint. Both buildings must meet the height, tile and
   geometry checks, have no holes and have no third neighbour within 31 cm.
   Equal-height pairs can be united. At different heights a corner can move
@@ -440,6 +443,24 @@ existing projection, repair and extrusion pipeline with quality checks.
   Both members of a new wall or corner must pass the individual 15 cm and
   0.5% limits, preserve tile membership and introduce no additional roof
   triangles below 5°. Otherwise both original solids are retained.
+- For larger intersections, v3 processes each connected group together.
+  Members must have reliable heights, unrepaired footprints and identical
+  tile membership. The importer divides the footprint at all intersections
+  and uses the tallest roof over each region. Because every prism starts
+  at ground level, this preserves the occupied volume of a tower on a
+  podium. Only exposed walls, the floor and visible roofs form the new
+  solid. The building count still includes each member of a layered group.
+  **Verified solids** counts the group once. **Hidden roof area** sums the
+  source roof areas in these groups minus their footprint unions. A triple
+  overlap can hide two roofs at the same location.
+- At every height the occupied profile must keep its components and holes.
+  Its boundary must stay within 2 mm and the symmetric difference within
+  0.01% of the original profile area. The importer can subdivide long
+  edges on both sides of a seam together to avoid thin triangles. A group
+  stays unchanged if it crosses a courtyard, changes a neighbouring contact,
+  has only one exposed height, adds roof triangles below 5° or fails
+  validation. Groups over 32 members or 4,096 input coordinates also stay
+  unchanged. Each retained pair contributes once to the reason counts.
 - Existing wall contacts remain separate. Residual overlaps can affect
   ray paths. **Resolved overlaps** includes equal-height unions and counts
   pairs after exact deduplication. A removed solid can resolve several
@@ -450,14 +471,20 @@ existing projection, repair and extrusion pipeline with quality checks.
   the fan with constrained Delaunay triangulation and prefers fewer thin
   triangles, then the larger minimum angle. Every new GBA solid must pass
   edge pairing, Euler characteristic, orientation and volume checks before
-  publication. These checks apply to individual solids.
+  publication. Stepped shells also have independent roof, floor and wall
+  area checks and must survive render triangle deduplication alongside
+  their neighbours. The importer reads back each building PLY and its
+  receiver index, checking vertices, triangles, rings and bounds. A mismatch
+  stops publication. **Mesh and index checks** counts verified file pairs.
   A scene with over a million neighbouring candidate pairs needs a smaller
   selection.
 
 The summary lives in `scene_metadata.json` under `lod1_quality`. The
 companion `lod1_quality.json` records each adjustment, duplicate, union,
-covered solid, wall alignment and snapped corner. New overlap repairs
-include source IDs where available. The report also includes up to 100
+covered solid, wall alignment, snapped corner and layered group. Each
+layered group records source positions, IDs when available, source heights,
+exposed roof levels, hidden roof area, volume and resolved pair count.
+The report also includes up to 100
 examples each of retained overlaps and height flags.
 Source pairs are one-based feature and polygon positions in the saved
 merged GeoJSON. A low height is under 1 m after extrusion, so it can also
@@ -561,7 +588,9 @@ excludes courtyards from the roof and base. Inner walls face into the
 courtyard. A building spanning multiple tiles stays intact and loads once
 for any intersecting selection. Each mesh has a companion `.npz` index.
 The v2 index groups exterior and interior rings using the same float32
-coordinates as the mesh. DeepMIMO keeps courtyard receivers unless they
+coordinates as the mesh. Stepped roofs use the ground boundary rings only.
+Upper-storey vertices and internal seams are excluded from the index.
+DeepMIMO keeps courtyard receivers unless they
 fall on a wall or inside another building. Preserve the indexes with the scene.
 
 The importer checks winding and triangle area before writing a mesh.

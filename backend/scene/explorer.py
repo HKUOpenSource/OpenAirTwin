@@ -209,9 +209,10 @@ class SceneExplorer(SceneLibrary):
             return "gba-" + hashlib.sha256(json.dumps(values).encode()).hexdigest()[:24]
 
         # Keep earlier meshes readable. Only reuse their verified source data.
-        original, legacy, current = scene_key(None), scene_key("refine-v1"), scene_key("refine-v2")
+        original, current = scene_key(None), scene_key("refine-v3")
+        legacy = (scene_key("refine-v2"), scene_key("refine-v1"))
         key = current if refine else original
-        siblings = (legacy, original) if refine else (current, legacy)
+        siblings = (*legacy, original) if refine else (current, *legacy)
         scenes = {k: meta for k, _, meta in self.scenes()}
         if key in scenes:
             return {"key": key, "ready": True, "bounds": bounds, "access": access, "refine": refine}

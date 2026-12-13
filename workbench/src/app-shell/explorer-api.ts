@@ -2,7 +2,12 @@ export type Point = [lat: number, lon: number];
 export type Bounds = [west: number, south: number, east: number, north: number];
 export type Access = "on_demand" | "full";
 interface GeometryQuality {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
+  layered_groups?: number;
+  layered_buildings?: number;
+  hidden_roof_m2?: number;
+  checked_meshes?: number;
+  retained_reasons?: Record<string, number>;
   refined: boolean;
   covered_solids?: number;
   aligned_pairs?: number;

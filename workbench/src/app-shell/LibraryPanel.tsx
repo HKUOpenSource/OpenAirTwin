@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -268,6 +268,28 @@ function RenameScene({
   );
 }
 
+const overlapReasons: Record<string, string> = {
+  small_seam: "Small seams",
+  thin_roofs: "Thin roof triangles",
+  source: "Uncertain source data",
+  single_level: "Single height",
+  precision: "Rounding limits",
+  topology: "Complex boundaries",
+  surface: "Mesh constraints",
+  tile_membership: "Different tile sets",
+  courtyard: "Courtyard conflicts",
+  neighbour: "Adjacent buildings",
+  complexity: "Large groups",
+};
+
+function squareMetres(area: number) {
+  const value =
+    area > 0 && area < 0.01
+      ? "< 0.01"
+      : area.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return value + " m²";
+}
+
 function GeometryReport({
   quality: q,
 }: {
@@ -280,6 +302,12 @@ function GeometryReport({
       <dl className="oat-world-facts">
         <dt>Footprints</dt>
         <dd>{q.refined ? "Refined" : "Original"}</dd>
+        {q.refined && q.layered_groups != null ? (
+          <>
+            <dt>Layered groups</dt>
+            <dd>{q.layered_groups.toLocaleString()}</dd>
+          </>
+        ) : null}
         <dt>Verified solids</dt>
         <dd>{q.solids.toLocaleString()}</dd>
         {q.refined && q.resolved_overlaps != null ? (
@@ -293,22 +321,38 @@ function GeometryReport({
         {q.overlap_area_m2 != null ? (
           <>
             <dt>Overlap area</dt>
-            <dd>
-              {q.overlap_area_m2 > 0 && q.overlap_area_m2 < 0.01
-                ? "< 0.01"
-                : q.overlap_area_m2.toLocaleString(undefined, {
-                    maximumFractionDigits: 2,
-                  })}{" "}
-              m²
-            </dd>
+            <dd>{squareMetres(q.overlap_area_m2)}</dd>
           </>
         ) : null}
       </dl>
+      {q.refined && q.overlaps > 0 && q.retained_reasons ? (
+        <details className="oat-world-quality">
+          <summary>Why overlaps remain</summary>
+          <dl className="oat-world-facts">
+            {Object.entries(q.retained_reasons)
+              .sort(([, a], [, b]) => b - a)
+              .map(([reason, count]) => (
+                <Fragment key={reason}>
+                  <dt>{overlapReasons[reason] ?? "Other constraints"}</dt>
+                  <dd>{count.toLocaleString()}</dd>
+                </Fragment>
+              ))}
+          </dl>
+        </details>
+      ) : null}
       <details className="oat-world-quality">
         <summary>View metrics</summary>
         <dl className="oat-world-facts">
           {q.refined ? (
             <>
+              {q.layered_buildings != null && q.hidden_roof_m2 != null ? (
+                <>
+                  <dt>Buildings in groups</dt>
+                  <dd>{q.layered_buildings.toLocaleString()}</dd>
+                  <dt>Hidden roof area</dt>
+                  <dd>{squareMetres(q.hidden_roof_m2)}</dd>
+                </>
+              ) : null}
               <dt>Adjusted footprints</dt>
               <dd>{q.adjusted.toLocaleString()}</dd>
               <dt>Right-angle fits</dt>
@@ -337,6 +381,12 @@ function GeometryReport({
                   <dd>{(q.max_area_fraction * 100).toFixed(2)}%</dd>
                 </>
               ) : null}
+            </>
+          ) : null}
+          {q.checked_meshes != null ? (
+            <>
+              <dt>Mesh and index checks</dt>
+              <dd>{q.checked_meshes.toLocaleString()} passed</dd>
             </>
           ) : null}
           <dt>Contained pairs</dt>

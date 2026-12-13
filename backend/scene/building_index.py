@@ -24,10 +24,12 @@ def intersecting_cells(ring, size, holes=()):
     )
 
 
-def write_footprints(path: Path, prisms, ring_lengths):
+def write_footprints(path: Path, solids, ring_lengths):
     # v2: offsets delimit individual rings. Each polygon starts with its
     # exterior and owns all following holes up to the next polygon.
-    points = np.concatenate([v[:len(v)//2, :2] for v in prisms])
+    # Layered solids have additional vertices on the floor and upper roofs.
+    # Every mesh begins with the exterior and interior ground boundary rings.
+    points = np.concatenate([v[:sum(rings), :2] for v, rings in zip(solids, ring_lengths, strict=True)])
     offsets = np.cumsum([0] + [n for lengths in ring_lengths for n in lengths])
     polygons = np.cumsum([0] + [len(lengths) for lengths in ring_lengths])
     starts = offsets[polygons[:-1]]
@@ -81,3 +83,33 @@ def filter_footprints(paths, points, roi_min, roi_max):
                     solid &= ~_inside(probes, hole, include_boundary=False)
                 keep[ids] &= ~solid
     return keep, count
+
+
+def verify_building_files(path: Path, vertices, faces, solids, ring_lengths):
+    """Read back what the GLB loader and the outdoor receiver filter will use."""
+    from backend.scene.tile_bundles import _read_source_mesh, _read_source_ply_header
+
+    disk_vertices, disk_faces = _read_source_mesh(path, _read_source_ply_header(path))
+    if not np.array_equal(vertices, disk_vertices) or not np.array_equal(faces, disk_faces):
+        raise ValueError("Published building mesh differs from the validated surface")
+    del disk_faces
+    with np.load(path.with_suffix(".npz"), allow_pickle=False) as index:
+        points, offsets = index["points"], index["offsets"]
+        polys, boxes = index["polygons"], index["boxes"]
+    counts = np.asarray([len(rings) for rings in ring_lengths])
+    sizes = np.asarray([n for rings in ring_lengths for n in rings])
+    if (not np.array_equal(polys, np.r_[0, counts.cumsum()])
+            or not np.array_equal(offsets, np.r_[0, sizes.cumsum()])
+            or points.shape != (sizes.sum(), 2)):
+        raise ValueError("Invalid building footprint ring offsets")
+    starts = offsets[polys[:-1]]
+    expected = np.column_stack((np.minimum.reduceat(points, starts, axis=0),
+                                np.maximum.reduceat(points, starts, axis=0)))
+    if not np.array_equal(boxes, expected):
+        raise ValueError("Invalid building footprint bounding boxes")
+    base = 0
+    for solid, start, end in zip(solids, starts, offsets[polys[1:]], strict=True):
+        ground = disk_vertices[base:base + end - start]
+        if np.any(ground[:, 2] != 0) or not np.array_equal(ground[:, :2], points[start:end]):
+            raise ValueError("Building footprint index differs from the mesh ground rings")
+        base += len(solid)

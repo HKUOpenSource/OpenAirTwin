@@ -28,8 +28,8 @@ function sceneDetails(scene: Scene) {
   const tiles = String(scene.tiles) + (scene.tiles === 1 ? " tile" : " tiles");
   const mode = scene.lod1_quality
     ? scene.lod1_quality.refined
-      ? scene.lod1_quality.version === 1
-        ? "Refined v1"
+      ? scene.lod1_quality.version < 3
+        ? `Refined v${String(scene.lod1_quality.version)}`
         : "Refined"
       : "Original"
     : null;

@@ -304,13 +304,14 @@ def test_cache_change_after_review_cannot_silently_redownload_or_publish(client)
     assert not remote.calls and not (library.library / other["key"]).exists()
 
 
-def test_refine_v1_upgrade_uses_cached_input_and_preserves_old_report(client):
+@pytest.mark.parametrize("version", [1, 2])
+def test_refine_upgrade_uses_cached_input_and_preserves_old_report(client, version):
     from dataclasses import replace
     import hashlib
 
     library, remote = client
     review = library.estimate(AREA)
-    identity = [review["bounds"], 0.02, 0.02, True, "on_demand-v1", "refine-v1"]
+    identity = [review["bounds"], 0.02, 0.02, True, "on_demand-v1", f"refine-v{version}"]
     old = "gba-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
     token = review["token"]
     library.plans[token] = replace(library.plans[token], key=old)
@@ -318,9 +319,12 @@ def test_refine_v1_upgrade_uses_cached_input_and_preserves_old_report(client):
     path = library.library / old / "scene_metadata.json"
     metadata = json.loads(path.read_text())
     q = metadata["lod1_quality"]
-    q["version"] = 1
-    for key in ("covered_solids", "aligned_pairs", "snapped_corners", "resolved_overlaps", "overlap_area_m2"):
+    q["version"] = version
+    for key in ("layered_groups", "layered_buildings", "checked_meshes", "retained_reasons", "hidden_roof_m2"):
         del q[key]
+    if version == 1:
+        for key in ("covered_solids", "aligned_pairs", "snapped_corners", "resolved_overlaps", "overlap_area_m2"):
+            del q[key]
     path.write_text(json.dumps(metadata))
     saved = path.read_bytes()
     remote.calls.clear()
@@ -329,5 +333,6 @@ def test_refine_v1_upgrade_uses_cached_input_and_preserves_old_report(client):
     assert finish(library, upgrade)["status"] == "ready" and not remote.calls
     assert path.read_bytes() == saved
     reports = {s["key"]: s["lod1_quality"] for s in library.describe()["scenes"]}
-    assert reports[old]["version"] == 1 and "overlap_area_m2" not in reports[old]
-    assert reports[upgrade["key"]]["version"] == 2 and "overlap_area_m2" in reports[upgrade["key"]]
+    assert reports[old]["version"] == version and "checked_meshes" not in reports[old]
+    assert ("overlap_area_m2" in reports[old]) == (version == 2)
+    assert reports[upgrade["key"]]["version"] == 3 and reports[upgrade["key"]]["checked_meshes"] > 0

@@ -229,11 +229,12 @@ def test_overlaps_cannot_remove_or_reassign_a_cross_tile_prism(tmp_path):
     ], selection=GbaSelection.from_center_radius_m(0, 0, 1000), heights=[20, 10, 8, 15])
     q = load_scene_metadata(root)["lod1_quality"]
     assert result.building_count == 4 and q["overlaps"] == 2 and not q["resolved_overlaps"]
+    assert q["retained_reasons"]["tile_membership"] == 1 and not q["layered_groups"]
     assert sorted(t["building_count"] for t in load_scene_coverage(root)["tiles"]) == [0, 0, 2, 4]
 
 
-@pytest.mark.parametrize("overlap", [False, True])
-def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path, overlap):
+@pytest.mark.parametrize("case", ["isolated", "seam", "layer"])
+def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path, case):
     import os
     import time
 
@@ -249,16 +250,21 @@ def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path, ov
     for refine in (False, True):
         root = tmp_path / str(refine)
         shapes, heights = [polygon(outline)], [10]
-        if overlap:
+        if case == "seam":
             shapes = [polygon(rectangle(0, -20, 12, 20)), polygon(rectangle(1, 1, 6, 4)),
                       polygon(rectangle(32, -5, 52, 5)), polygon(rectangle(51.96, -5, 59, 5))]
             heights = [10, 5, 7, 15]
+        elif case == "layer":
+            shapes = [polygon(rectangle(0, -20, 12, 20)), polygon(rectangle(3, -8, 9, 8))]
+            heights = [10, 25]
         result = build(root, shapes, heights=heights, refine=refine,
                        selection=GbaSelection.from_center_radius_m(0, 0, 60))
         q = load_scene_metadata(root)["lod1_quality"]
-        if overlap:
+        if case == "seam":
             assert q["covered_solids"] == q["aligned_pairs"] == int(refine)
             assert receivers(root, result.default_tile_ids, [(3, 2), (51.98, 0), (52, 6)]) == [False, False, True]
+        elif case == "layer":
+            assert q["layered_groups"] == int(refine)
         else:
             assert q["adjusted"] == int(refine)
         ids = result.default_tile_ids
@@ -271,10 +277,16 @@ def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path, ov
         assert runtime.status_dict()["status"] == "ready"
         solver = dict(max_depth=1, samples_per_src=2048, max_num_paths_per_src=16,
                       specular_reflection=True, refraction=False)
-        if overlap:
+        if case == "seam":
             for z, expected in [(4, 0), (18, 1)]:
                 response = solve_link(runtime, {"tx": {"position": [51.98, -10, z]},
                                                 "rx": {"position": [51.98, 10, z]}, "solver": solver})
+                assert response["summary"]["los_paths"] == expected
+        elif case == "layer":
+            # Through the tower, beside the tower above the podium, over the top.
+            for y, z, expected in [(0, 16, 0), (14, 16, 1), (0, 30, 1)]:
+                response = solve_link(runtime, {"tx": {"position": [-6, y, z]},
+                                                "rx": {"position": [20, y, z]}, "solver": solver})
                 assert response["summary"]["los_paths"] == expected
         for rx, los in [([20, 0, 4], 0), ([-6, 7, 4], 1)]:
             response = solve_link(runtime, {"tx": {"position": [-6, -7, 4]},
@@ -287,3 +299,20 @@ def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path, ov
                 lengths.append(wall[0]["path_length_m"])
     assert lengths[0] == pytest.approx(np.hypot(12, 14), abs=0.01)
     assert lengths[1] == pytest.approx(lengths[0], abs=0.05)
+
+
+def test_layered_courtyard_retains_outdoor_receivers_on_either_tile(tmp_path):
+    root = tmp_path / "tiles"
+    result = build(root, [
+        polygon(rectangle(-30, 10, 30, 60), rectangle(-10, 35, 10, 50)),
+        polygon(rectangle(-10, 15, 10, 25)),
+    ], selection=GbaSelection.from_center_radius_m(0, 0, 1000), heights=[12, 30])
+    q = load_scene_metadata(root)["lod1_quality"]
+    assert q["layered_groups"] == q["courtyards"] == q["checked_meshes"] == 1
+    assert result.building_count == 2
+    building, = [m for m in load_scene_manifest(root).meshes if m.category == "BUILDING"]
+    mesh = trimesh.load(root / building.relative_path, process=False)
+    assert mesh.is_volume and mesh.euler_number == 0 and len(building.tile_ids) == 2
+    assert sorted(t["building_count"] for t in load_scene_coverage(root)["tiles"]) == [0, 0, 2, 2]
+    for tile in building.tile_ids:
+        assert receivers(root, [tile], [(0, 40), (-2, 18), (20, 17), (31, 15)]) == [True, False, False, True]
