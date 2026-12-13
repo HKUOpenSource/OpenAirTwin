@@ -719,11 +719,21 @@ def merge_gba_tile(
             feature["properties"]["height"] = None
             feature["properties"]["var"] = None
 
+    return write_gba_features(
+        output_path, tuple(tile.tile_id for tile in tile_list), features, height_count, source_counts, progress_cb,
+    )
+
+
+def write_gba_features(
+    output_path: Path, tile_ids: tuple[str, ...], features: list[dict],
+    height_count: int, source_counts: dict[str, int], progress_cb: ProgressCallback | None,
+) -> GbaMergeResult:
+    """Emit the same Web Mercator input for both GBA acquisition paths."""
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "type": "FeatureCollection",
-        "name": f"gba_{'_'.join(tile.tile_id for tile in tile_list)}",
+        "name": f"gba_{'_'.join(tile_ids)}",
         "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::3857"}},
         "features": features,
     }
@@ -740,7 +750,7 @@ def merge_gba_tile(
         feature_count=len(features),
         height_count=height_count,
         source_counts=dict(sorted(source_counts.items())),
-        tiles=tuple(tile.tile_id for tile in tile_list),
+        tiles=tile_ids,
     )
 
 
@@ -751,15 +761,20 @@ def gba_metadata(
 ) -> dict[str, object]:
     """Return provenance/licensing metadata stored with a generated scene."""
 
-    tile_list = tuple(tiles)
+    return {
+        **gba_attribution([tile.tile_id for tile in tiles], include_odbl),
+        "acquisition": "downloaded directly from the official Hugging Face dataset",
+    }
+
+
+def gba_attribution(tile_ids: list[str], include_odbl: bool) -> dict[str, object]:
     return {
         "dataset": "GlobalBuildingAtlas",
         "dataset_url": GBA_LOD1_DATASET_URL,
-        "tile_ids": [tile.tile_id for tile in tile_list],
+        "tile_ids": tile_ids,
         "license": GBA_LICENSE,
         "odbl_polygons_included": bool(include_odbl),
         "odbl_license": GBA_ODBL_LICENSE if include_odbl else None,
         "odbl_dataset_url": GBA_ODBL_DATASET_URL if include_odbl else None,
         "citation": GBA_DATASET_CITATION,
-        "acquisition": "downloaded directly from the official Hugging Face dataset",
     }

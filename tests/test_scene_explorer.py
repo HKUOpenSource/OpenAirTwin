@@ -81,6 +81,18 @@ def test_default_selection_and_persistent_reuse(library):
     assert not library.home.exists()
 
 
+def test_legacy_full_and_on_demand_have_distinct_identities(library, monkeypatch):
+    key = prepared(library)
+    assert library.estimate(dict(AREA, access="full"))["key"] == key
+    # The same bounds have an official scene, but still require a separate review.
+    def unavailable(selection):
+        raise explorer.GbaSourceError("No hosted data")
+
+    monkeypatch.setattr(explorer, "review_tiles", unavailable)
+    with pytest.raises(ValueError, match="No hosted data"):
+        library.estimate(dict(AREA, access="on_demand"))
+
+
 def test_estimate_missing_files_and_changed_cache(library, monkeypatch):
     path = library.cache / "tiles" / TILE
     (path / "polygon.geojson").unlink()

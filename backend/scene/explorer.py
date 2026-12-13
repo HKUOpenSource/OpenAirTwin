@@ -15,7 +15,8 @@ import urllib.request
 from uuid import uuid4
 
 from backend.scene.gba_cache import clear_unused, inventory, use_cache
-from backend.scene.gba_import import build_gba_scene
+from backend.scene.gba_import import build_gba_scene, build_on_demand_scene
+from backend.scene.gba_parquet import ParquetTile, review_tiles
 from backend.scene.gba_source import (
     GbaSelection, GbaSourceError, GbaTile, USER_AGENT,
     cached_json_is_usable, load_tile_index, resolve_tiles, tile_sources,
@@ -82,6 +83,11 @@ class Plan:
     cached: tuple[Path, ...]
     required: int
     expires: float
+    parquet: tuple[ParquetTile, ...] = ()
+
+    @property
+    def index_bytes(self) -> int:
+        return sum(tile.index_bytes for tile in self.parquet)
 
 
 class SceneExplorer(SceneLibrary):
@@ -163,39 +169,63 @@ class SceneExplorer(SceneLibrary):
 
     def estimate(self, payload: dict):
         selection = area(payload)
+        access = payload.get("access", "full")
+        if access not in ("full", "on_demand"):
+            raise ValueError("Choose On demand or Full download.")
         odbl = payload.get("include_odbl", True)
         label = payload.get("label", "")
         if not isinstance(odbl, bool) or not isinstance(label, str) or len(label) > 80:
             raise ValueError("Use a short scene name and a valid ODbL choice.")
+        if access == "on_demand" and not odbl:
+            raise ValueError("Choose Full download to exclude ODbL footprints.")
         lon, lat = selection.center
         bounds = [selection.west, selection.south, selection.east, selection.north]
-        identity = json.dumps([bounds, lon, lat, odbl, 1]).encode()
+        # Keep historical official keys stable and separate the hosted conversion.
+        identity = json.dumps([bounds, lon, lat, odbl, 1 if access == "full" else "on_demand-v1"]).encode()
         key = "gba-" + hashlib.sha256(identity).hexdigest()[:24]
         if any(k == key for k, _, _ in self.scenes()):
-            return {"key": key, "ready": True, "bounds": bounds}
+            return {"key": key, "ready": True, "bounds": bounds, "access": access}
         if not self.estimating.acquire(blocking=False):
             raise ValueError("Another estimate is running. Try again shortly.")
+        parquet = ()
+        tiles = ()
+        cached = ()
         try:
-            tiles = resolve_tiles(selection, load_tile_index(self.cache))
-            files = [source for tile in tiles for source in tile_sources(tile, self.cache, odbl).values()]
-            cached = tuple(path for _, path in files if cached_json_is_usable(path))
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                sizes = list(pool.map(_size, [url for url, path in files if path not in cached]))
+            if access == "on_demand":
+                parquet = review_tiles(selection)
+                sizes = [t.download_bytes for t in parquet]
+                tile_ids = [t.tile_id for t in parquet]
+                file_count = len(parquet)
+            else:
+                tiles = resolve_tiles(selection, load_tile_index(self.cache))
+                tile_ids = [t.tile_id for t in tiles]
+                files = [source for tile in tiles for source in tile_sources(tile, self.cache, odbl).values()]
+                cached = tuple(path for _, path in files if cached_json_is_usable(path))
+                file_count = len(files)
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    sizes = list(pool.map(_size, [url for url, path in files if path not in cached]))
         except (OSError, GbaSourceError) as exc:
+            if access == "on_demand":
+                raise ValueError(str(exc)) from exc
             raise ValueError(f"Cannot resolve the official GBA index. {exc}") from exc
         finally:
             self.estimating.release()
         required = sum(size or 0 for size in sizes)
+        self.generated.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(self.generated).free
         plan = Plan(key, " ".join(label.split()) or f"{lat:.5f}, {lon:.5f}", selection, odbl,
-                    tiles, cached, required, time.monotonic() + 900)
+                    tiles, cached, required, time.monotonic() + 900, parquet)
         token = uuid4().hex
         with self.lock:
-            if len(self.plans) >= 16:
+            self.plans = {k: p for k, p in self.plans.items() if p.expires > time.monotonic()}
+            # Completed reviews hold compressed indexes only, never data pages.
+            while self.plans and (len(self.plans) >= 16 or
+                    sum(p.index_bytes for p in self.plans.values()) + plan.index_bytes > 32 * 1024**2):
                 self.plans.pop(next(iter(self.plans)))
             self.plans[token] = plan
-        return dict(key=key, ready=False, bounds=bounds, token=token, tiles=[t.tile_id for t in tiles],
-                    cached=len(cached), files=len(files), bytes=required, unknown=sizes.count(None),
+        return dict(key=key, ready=False, access=access, bounds=bounds, token=token, tiles=tile_ids,
+                    cached=len(cached), files=file_count, bytes=required, unknown=sizes.count(None),
+                    index_bytes=plan.index_bytes, groups=sum(len(b.groups) for t in parquet for b in t.blocks),
                     free=free, enough=free >= required + SPACE_RESERVE)
 
     def prepare(self, token: str):
@@ -251,15 +281,21 @@ class SceneExplorer(SceneLibrary):
             with use_cache(self.cache), tempfile.TemporaryDirectory(dir=self.library, prefix=".building-") as tmp:
                 root = Path(tmp) / "scene"
                 lon, lat = plan.selection.center
-                build_gba_scene(
-                    selection=plan.selection, tiles=plan.tiles, cache=self.cache, include_odbl=plan.odbl,
-                    progress_cb=self._progress, feature_limit=100000,
-                    options=GeoJsonBuildOptions(
-                        input_path=self.cache, scene_root=root, center_lon=lon, center_lat=lat,
-                        scene_id=plan.key, scene_label=plan.label, place_label=plan.label,
-                        tile_size_m=2000, tile_prefix="gba", select_all_tiles=True,
-                    ),
+                options = GeoJsonBuildOptions(
+                    input_path=self.cache, scene_root=root, center_lon=lon, center_lat=lat,
+                    scene_id=plan.key, scene_label=plan.label, place_label=plan.label,
+                    tile_size_m=2000, tile_prefix="gba", select_all_tiles=True,
                 )
+                if plan.parquet:
+                    build_on_demand_scene(
+                        selection=plan.selection, tiles=plan.parquet, cache=self.cache, options=options,
+                        progress_cb=self._progress, feature_limit=100000,
+                    )
+                else:
+                    build_gba_scene(
+                        selection=plan.selection, tiles=plan.tiles, cache=self.cache, options=options,
+                        progress_cb=self._progress, feature_limit=100000, include_odbl=plan.odbl,
+                    )
                 with self.lock:
                     if self.cancelled.is_set():
                         raise Cancelled

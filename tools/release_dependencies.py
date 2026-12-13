@@ -20,6 +20,22 @@ class ReleaseDependency:
 PYTHON_RUNTIME_DEPENDENCIES = (
     ReleaseDependency("numpy", "NumPy", "2.2.6", "BSD-3-Clause", "https://numpy.org/", "pkg:pypi/numpy@2.2.6"),
     ReleaseDependency(
+        "pyarrow",
+        "PyArrow",
+        "25.0.1",
+        "Apache-2.0",
+        "https://arrow.apache.org/",
+        "pkg:pypi/pyarrow@25.0.1",
+    ),
+    ReleaseDependency(
+        "shapely",
+        "Shapely",
+        "2.2.0",
+        "BSD-3-Clause",
+        "https://shapely.readthedocs.io/",
+        "pkg:pypi/shapely@2.2.0",
+    ),
+    ReleaseDependency(
         "sionna-rt",
         "Sionna RT",
         "2.2.0",

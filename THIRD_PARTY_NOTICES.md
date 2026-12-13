@@ -6,6 +6,8 @@ OpenAirTwin is distributed under the Apache License 2.0. The application uses or
 
 | Component | Version | License | Project |
 | --- | --- | --- | --- |
+| Apache Arrow (PyArrow) | 25.0.1 | Apache-2.0 | https://arrow.apache.org/ |
+| Shapely | 2.2.0 | BSD-3-Clause, bundled GEOS under LGPL-2.1 | https://shapely.readthedocs.io/ |
 | NumPy | 2.2.6 | BSD-3-Clause | https://numpy.org/ |
 | Sionna RT | 2.0.1 | Apache-2.0 | https://github.com/NVlabs/sionna-rt |
 | Mitsuba | 3.8.0 | BSD-3-Clause | https://github.com/mitsuba-renderer/mitsuba3 |

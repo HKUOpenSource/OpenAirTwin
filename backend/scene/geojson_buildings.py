@@ -755,7 +755,9 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         "coverage_url": "/api/scene/coverage",
     }
     if options.gba:
-        metadata.update(source="GlobalBuildingAtlas official dataset", source_geojson=str(input_path), gba=options.gba)
+        source = ("GlobalBuildingAtlas via Taylor Geospatial / Source Cooperative"
+                  if options.gba.get("access") == "on_demand" else "GlobalBuildingAtlas official dataset")
+        metadata.update(source=source, source_geojson=str(input_path), gba=options.gba)
     _write_json(scene_root / "scene_metadata.json", metadata)
 
     _report(progress_cb, 1.0, "Scene generation complete")

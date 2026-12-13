@@ -270,6 +270,7 @@ class SceneLibrary:
                     can_rename=bool(_action(key, generation)),
                     bounds=_coordinates(gba.get("selection_wgs84"), 4),
                     source_tiles=ids if isinstance(ids, list) and all(isinstance(i, str) for i in ids) else [],
+                    access=gba.get("access", "full") if gba else None,
                     odbl=gba.get("odbl_polygons_included"),
                     provider=meta.get("provider", "open3dhk"), buildings=meta.get("building_count"),
                     tiles=meta.get("tile_count"), center=_coordinates(meta.get("origin_wgs84"), 2),

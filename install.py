@@ -607,6 +607,8 @@ def collect_doctor_results(
 
     import_checks = [
         ("numpy", "import numpy as m; print(m.__version__)"),
+        ("pyarrow", "import pyarrow as m, pyarrow.parquet; print(m.__version__)"),
+        ("shapely", "import shapely as m; print(m.__version__)"),
         ("trimesh", "import trimesh as m; print(m.__version__)"),
         ("drjit", "import drjit as m; print(getattr(m, '__version__', 'unknown'))"),
         ("mitsuba", "import mitsuba as m; print(getattr(m, '__version__', 'unknown'))"),

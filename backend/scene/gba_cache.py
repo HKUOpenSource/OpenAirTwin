@@ -89,7 +89,9 @@ def inventory(cache: Path, metadata: list[dict]) -> Inventory:
         if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and _tile(i) for i in ids):
             blocked = True
             continue
-        tiles.update(ids)
+        # On-demand scenes only use their merged selection, never the full tile cache.
+        if gba.get("access") != "on_demand":
+            tiles.update(ids)
         scenes.add(str(meta.get("scene_id")))
 
     total = 0
