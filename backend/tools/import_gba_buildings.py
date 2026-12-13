@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 from pathlib import Path
 import re
 import shlex
 import sys
-import tempfile
 
 from backend import config
+from backend.scene.gba_import import build_gba_scene
 from backend.scene.scene_publish import check_destination
 from backend.scene.gba_source import (
     DEFAULT_TILE_INDEX_CACHE,
@@ -19,16 +18,12 @@ from backend.scene.gba_source import (
     GBA_ODBL_DATASET_URL,
     GBA_ODBL_LICENSE,
     GbaSelection,
-    fetch_gba_tile_files,
-    gba_metadata,
     load_tile_index,
-    merge_gba_tile,
     resolve_tiles,
 )
 from backend.scene.geojson_buildings import (
     DEFAULT_GROUND_CELL_SIZE_M,
     GeoJsonBuildOptions,
-    import_geojson_buildings,
 )
 
 
@@ -148,11 +143,6 @@ def _selection(args: argparse.Namespace) -> GbaSelection:
     return GbaSelection.from_center_radius_m(args.lon, args.lat, args.radius_m)
 
 
-def _sha256(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
 def _run(args: argparse.Namespace) -> None:
     try:
         selection = _selection(args)
@@ -189,76 +179,14 @@ def _run(args: argparse.Namespace) -> None:
     print("GBA tiles : " + ", ".join(tile.tile_id for tile in tiles))
     print("Dataset   : " + ("GBA.LoD1 + GBA.Polygon + GBA.ODbLPolygon" if args.include_odbl else "GBA.LoD1 + GBA.Polygon (Part II only)"))
 
-    files_by_tile: dict[str, dict[str, Path]] = {}
-    for tile in tiles:
-        files_by_tile[tile.tile_id] = fetch_gba_tile_files(
-            tile,
-            args.cache_dir,
-            include_odbl=args.include_odbl,
-            refresh=args.refresh,
-            progress_cb=progress,
-        )
-
-    # A concurrent refresh replaces files atomically. Detect any replacement
-    # between reading footprints and hashing their inputs for provenance.
-    def input_versions():
-        versions = {}
-        for files in files_by_tile.values():
-            for path in files.values():
-                stat = path.stat()
-                versions[path] = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
-        return versions
-
-    versions = input_versions()
-    scene_id = args.scene_id or _slug(f"gba_{tiles[0].tile_id}")
     label = args.label or f"GlobalBuildingAtlas {', '.join(tile.tile_id for tile in tiles)}"
-    merged_dir = cache / "merged"
-    merged_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=merged_dir) as temp:
-        merge = merge_gba_tile(
-            selection=selection,
-            tiles=tiles,
-            files_by_tile=files_by_tile,
-            output_path=Path(temp) / "scene.geojson",
-            include_odbl=args.include_odbl,
-            max_features=args.max_buildings,
-            progress_cb=progress,
-        )
-        digest = _sha256(merge.geojson_path)
-        merged_path = merged_dir / f"{scene_id}-{digest}.geojson"
-        merge.geojson_path.replace(merged_path)
-    provenance = gba_metadata(tiles=tiles, include_odbl=args.include_odbl)
-    provenance.update(
-        merged_sha256=digest, max_buildings=args.max_buildings,
-        input_sha256={
-            tile: {kind: _sha256(path) for kind, path in files.items()}
-            for tile, files in files_by_tile.items()
-        },
-        selection_wgs84=[selection.west, selection.south, selection.east, selection.north],
-        height_count=merge.height_count, source_counts=merge.source_counts,
-    )
-    if input_versions() != versions:
-        raise GbaSourceError("Source files changed during import. Retry after the cache refresh completes")
-    print(
-        f"Merged    : {merge.feature_count:,} buildings "
-        f"({merge.height_count:,} with heights) from {', '.join(merge.tiles)}"
-    )
-    if merge.height_count == 0:
-        print(
-            "Warning: the official LoD1 index contains no usable heights for this "
-            "selection; buildings will use the importer's default height."
-        )
-
-    result = import_geojson_buildings(
-        GeoJsonBuildOptions(
-            **build_options,
-            input_path=merged_path,
-            gba=provenance,
-            scene_id=scene_id,
-            scene_label=label,
-            place_label=args.place_label or label,
+    result = build_gba_scene(
+        selection=selection, tiles=tiles, cache=cache, include_odbl=args.include_odbl,
+        refresh=args.refresh, progress_cb=progress,
+        options=GeoJsonBuildOptions(
+            **build_options, input_path=cache, scene_id=args.scene_id or _slug(f"gba_{tiles[0].tile_id}"),
+            scene_label=label, place_label=args.place_label or label,
         ),
-        progress_cb=progress,
     )
 
     print()

@@ -419,16 +419,16 @@ def _transfer(url, destination, progress_cb, opener, max_bytes):
                         raise GbaSourceError(
                             f"{destination.name} exceeded the configured {max_bytes} byte limit"
                         )
-                    if total and progress_cb:
+                    if progress_cb:
                         now = time.monotonic()
-                        if now - last_report < 0.5 and downloaded < existing + total:
+                        if now - last_report < 0.5 and (not total or downloaded < existing + total):
                             continue
                         last_report = now
                         elapsed = max(1e-6, now - started)
                         speed = (downloaded - existing) / elapsed / (1024 * 1024)
                         _report(
                             progress_cb,
-                            min(0.99, downloaded / (existing + total)),
+                            min(0.99, downloaded / (existing + total)) if total else 0.0,
                             f"Downloading {destination.name}: "
                             f"{downloaded / (1024 * 1024):.1f} MB "
                             f"({speed:.1f} MB/s)",
@@ -441,7 +441,7 @@ def _transfer(url, destination, progress_cb, opener, max_bytes):
         raise GbaSourceError(
             f"Incomplete download for {url}: {downloaded} of {existing + total} bytes"
         )
-    _validate_download(destination=partial, suffix=destination.suffix.lower(), url=url)
+    _validate_download(destination=partial, suffix=destination.suffix.lower(), url=url, progress_cb=progress_cb)
     partial.replace(destination)
     validator.unlink(missing_ok=True)
     _report(progress_cb, 1.0, f"Cached {destination.name}")
@@ -454,7 +454,7 @@ def _open_with(request: urllib.request.Request, opener):
     return urllib.request.urlopen(request, timeout=60)
 
 
-def _validate_download(*, destination: Path, suffix: str, url: str) -> None:
+def _validate_download(*, destination: Path, suffix: str, url: str, progress_cb=None) -> None:
     """Validate a complete dataset before replacing any previously cached copy."""
 
     try:
@@ -479,13 +479,14 @@ def _validate_download(*, destination: Path, suffix: str, url: str) -> None:
         _parse_tile_index(destination)
     elif suffix in {".json", ".geojson"}:
         try:
-            for _ in records(destination, geojson=suffix == ".geojson"):
-                pass
+            for i, _ in enumerate(records(destination, geojson=suffix == ".geojson")):
+                if i % 50000 == 0:
+                    _report(progress_cb, 0.99, f"Validating {destination.name}: {i:,} records")
         except ValueError as exc:
             raise GbaSourceError(f"Invalid dataset from {url}: {exc}") from exc
 
 
-def _cached_json_is_usable(path: Path) -> bool:
+def cached_json_is_usable(path: Path) -> bool:
     try:
         with open(path, "rb") as handle:
             head = handle.read(512).lstrip()
@@ -496,6 +497,17 @@ def _cached_json_is_usable(path: Path) -> bool:
     except OSError:
         return False
     return size > 1 and head.startswith(b"{") and tail.endswith(b"}")
+
+
+def tile_sources(tile: GbaTile, cache_dir: Path, include_odbl: bool) -> dict[str, tuple[str, Path]]:
+    tile_dir = Path(cache_dir) / "tiles" / tile.tile_id
+    sources = {
+        "lod1": (tile.lod1_url(), tile_dir / "lod1.json"),
+        "polygon": (tile.polygon_url(), tile_dir / "polygon.geojson"),
+    }
+    if include_odbl:
+        sources["odbl"] = (tile.odbl_polygon_url(), tile_dir / "odbl.geojson")
+    return sources
 
 
 def fetch_gba_tile_files(
@@ -509,19 +521,16 @@ def fetch_gba_tile_files(
 ) -> dict[str, Path]:
     """Download (or reuse) the official files for one GBA tile."""
 
-    tile_dir = Path(cache_dir) / "tiles" / tile.tile_id
-    tile_dir.mkdir(parents=True, exist_ok=True)
-    sources = {
-        "lod1": (tile.lod1_url(), tile_dir / "lod1.json"),
-        "polygon": (tile.polygon_url(), tile_dir / "polygon.geojson"),
-    }
-    if include_odbl:
-        sources["odbl"] = (tile.odbl_polygon_url(), tile_dir / "odbl.geojson")
+    sources = tile_sources(tile, cache_dir, include_odbl)
     files: dict[str, Path] = {}
-    for dataset, (url, path) in sources.items():
-        if refresh or not path.is_file() or not _cached_json_is_usable(path):
-            _report(progress_cb, 0.0, f"Fetching {dataset} data for {tile.tile_id}")
-            download_file(url, path, progress_cb=progress_cb, opener=opener)
+    for i, (dataset, (url, path)) in enumerate(sources.items()):
+        def report(fraction, message):
+            _report(progress_cb, (i + fraction) / len(sources), message)
+
+        report(0, f"Checking {dataset} for {tile.tile_id}")
+        if refresh or not path.is_file() or not cached_json_is_usable(path):
+            report(0, f"Fetching {dataset} data for {tile.tile_id}")
+            download_file(url, path, progress_cb=report, opener=opener)
         files[dataset] = path
     return files
 
@@ -603,7 +612,9 @@ def read_selected_heights(
     if not keys:
         return {}
     heights: dict[str, tuple[float, float]] = {}
-    for key, entry in records(Path(path), geojson=False, chunk_size=chunk_bytes):
+    for i, (key, entry) in enumerate(records(Path(path), geojson=False, chunk_size=chunk_bytes)):
+        if i % 50000 == 0:
+            _report(progress_cb, 0, f"Reading heights: {i:,} records")
         if key not in keys:
             continue
         height = _coerce_float(entry["height"])
@@ -639,7 +650,9 @@ def merge_gba_tile(
         if include_odbl and "odbl" in files:
             polygon_paths.insert(0, files["odbl"])
         for polygon_path in polygon_paths:
-            for feature in iter_geojson_features(polygon_path):
+            for i, feature in enumerate(iter_geojson_features(polygon_path)):
+                if i % 25000 == 0:
+                    _report(progress_cb, 0, f"Scanning {tile.tile_id} / {polygon_path.name}: {i:,} records")
                 properties = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
                 geometry = feature.get("geometry")
                 if not isinstance(geometry, dict):
@@ -688,7 +701,9 @@ def merge_gba_tile(
     for tile in tile_list:
         files = files_by_tile[tile.tile_id]
         _report(progress_cb, 0.0, f"Reading GBA heights for {tile.tile_id}")
-        heights.update(read_selected_heights(files["lod1"], seen_keys, progress_cb=None))
+        heights.update(read_selected_heights(
+            files["lod1"], seen_keys, progress_cb=lambda _, message: _report(progress_cb, 0.75, message),
+        ))
 
     height_count = 0
     for feature in features:

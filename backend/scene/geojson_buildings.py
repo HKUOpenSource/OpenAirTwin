@@ -80,6 +80,7 @@ class GeoJsonBuildOptions:
     country_codes: str | None = None
     place_label: str | None = None
     gba: dict | None = None
+    select_all_tiles: bool = False
 
     @property
     def resolved_tile_prefix(self) -> str:
@@ -698,6 +699,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
 
     nearest = min(tiles, key=lambda key: (key[0]**2 + key[1]**2, key))
     default_tile_id, _ = _tile_id(nearest[0] - min_col, nearest[1] - min_row, tile_prefix)
+    defaults = tuple(by_tile) if options.select_all_tiles else (default_tile_id,)
     generation_id = uuid4().hex
     coverage = {
         "schema_version": COVERAGE_SCHEMA_VERSION,
@@ -736,7 +738,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         "shared_buildings": shared_buildings,
         "provider": "globalbuildingatlas" if options.gba else "geojson",
         "capabilities": {"incremental_download": False, "basemap_underlay": True},
-        "default_tile_ids": [default_tile_id],
+        "default_tile_ids": list(defaults),
         "default_tx_position": [72.0, 37.0, 40.0],
         "default_rx_position": [90.0, 52.0, 1.5],
         "bounds_wgs84": {
@@ -762,7 +764,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         scene_id=options.scene_id,
         tile_count=len(coverage_tiles),
         building_count=building_count,
-        default_tile_ids=(default_tile_id,),
+        default_tile_ids=defaults,
         vertex_count=vertex_count,
         triangle_count=triangle_count,
         skipped_count=skipped_count,
