@@ -127,10 +127,29 @@ Pull requests run Workbench quality checks, unit tests, verified production buil
   runtime test files trigger Sionna RT CPU smoke tests. The same job checks
   GBA courtyard visibility, facade reflections, stepped roofs and cross-tile
   outdoor receiver export.
-- Dependency/license changes trigger `pip-audit`, `npm audit`, and SPDX license audits.
+- Dependency and license changes trigger `pip-audit`, `npm audit` and license
+  checks. Install `requirements-audit.txt` to run the Python audit locally.
+  CI audits the three npm lockfiles directly, including development
+  dependencies, and keeps each report even if another audit fails.
 - Installer, packaging or build tool changes run reproducible archive smoke checks.
 - Pushes to `master` and manual or scheduled workflows run the full matrix.
   Manual and scheduled runs also enable browser soak tests.
+- Changes under `.github/actions/` or `.github/workflows/` select all checks.
+  The shared actions pin Python, Node and npm and key download caches on the
+  dependency files used by each job.
+
+### Tutorial publishing
+
+CI builds the tutorial once per run. For a push to `master` that touches
+`website/`, `docs/`, the tutorial build action or the Pages workflow, the
+Pages build job runs the same tutorial checks and uploads the tested
+`website/dist`. The deployment job uses the artifact name from that build.
+PRs, scheduled checks and manual runs of **CI** never publish.
+
+To publish separately, run **Deploy tutorial site to GitHub Pages** manually
+on `master`. This also works if a force-push made the previous commit
+unavailable for the path comparison. Check the **Select CI checks** log
+for the `pages` decision.
 
 ### Commands
 

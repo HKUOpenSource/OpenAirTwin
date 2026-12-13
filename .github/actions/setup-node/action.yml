@@ -1,0 +1,31 @@
+name: Set up the CI Node toolchain
+description: Pin Node and npm and cache downloads for the requested lockfiles.
+inputs:
+  lockfiles:
+    description: Paths used to key the npm download cache, one per line.
+    required: true
+  browser:
+    description: Install the browser test workspace and its Chromium build.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: "22.13.0"
+        cache: npm
+        cache-dependency-path: ${{ inputs.lockfiles }}
+    - name: Select npm
+      shell: bash
+      run: |
+        version=11.9.0
+        if [[ "$(npm --version)" != "$version" ]]; then
+          npm install --global "npm@$version"
+        fi
+    - name: Install browser tests and Chromium
+      if: inputs.browser == 'true'
+      shell: bash
+      working-directory: tests/browser
+      run: |
+        npm ci --no-audit
+        npx playwright install --with-deps chromium
