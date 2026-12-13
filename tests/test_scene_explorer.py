@@ -10,6 +10,7 @@ import pytest
 from backend import config
 from backend.rt.runtime import SceneNotReady
 from backend.scene import explorer, scene_library
+from backend.scene.gba_cache import clear_unused, inventory, use_cache
 from backend.scene.scene_catalog import load_scene_metadata
 from backend.scene.scene_library import SceneConflict
 from backend.server import AppState, RequestHandler, ThreadingHTTPServer
@@ -107,6 +108,8 @@ def test_cancel_is_atomic_and_retryable(library, monkeypatch):
         plan = library.estimate(AREA)
         job = library.prepare(plan["token"])
         assert entered.wait(5)
+        with pytest.raises(SceneConflict, match="Wait"):
+            library.clean_cache("ignored")
         assert library.prepare(plan["token"])["id"] == job["id"]
         with pytest.raises(ValueError, match="Another"):
             library.prepare(library.estimate(dict(AREA, radius_m=100))["token"])
@@ -260,6 +263,174 @@ def test_cleanup_resumes_after_server_restart(library, monkeypatch):
         other.close()
 
 
+def test_names_are_library_only_and_persist_across_undo(library):
+    key = prepared(library)
+    root = library.library / key
+    original = (root / "scene_metadata.json").read_bytes()
+    item = library.describe()["scenes"][1]
+    assert item["can_rename"] and item["source_tiles"] == [TILE]
+    assert item["bounds"] == load_scene_metadata(root)["gba"]["selection_wgs84"]
+    assert item["odbl"] and not library.describe()["scenes"][0]["can_rename"]
+    for label in ("  ", "a"*81, "new\nname", None):
+        with pytest.raises(ValueError):
+            library.rename(key, item["generation"], item["label"], label)
+    for invalid in ("home", "../scene", "local-../scene"):
+        with pytest.raises(SceneConflict):
+            library.rename(invalid, item["generation"], item["label"], "Test")
+    library.rename(key, item["generation"], item["label"], "  深圳南山  ")
+    assert (root / "scene_metadata.json").read_bytes() == original
+    with pytest.raises(SceneConflict):
+        library.rename(key, item["generation"], item["label"], "Old tab")
+    with pytest.raises(SceneConflict):
+        library.rename(key, "e"*32, "深圳南山", "Stale")
+    token = library.remove(key, item["generation"], "delete", "home")
+    assert library.describe()["removed"][0]["label"] == "深圳南山"
+    library.restore(token)
+    other = explorer.SceneExplorer(library.generated, library.home)
+    try:
+        assert other.describe()["scenes"][1]["label"] == "深圳南山"
+    finally:
+        other.close()
+    library.remove(key, item["generation"], "delete", "home")
+    assert prepared(library) == key
+    assert library.describe()["scenes"][1]["label"] == item["label"]
+
+
+def unused_files(library):
+    root = library.cache / "tiles" / "w005_n55_e000_n50"
+    root.mkdir(parents=True)
+    files = [root / name for name in ("lod1.json", "polygon.geojson.part", "polygon.geojson.part.etag")]
+    for path in files:
+        path.write_bytes(b"1234")
+    return files
+
+
+def test_cache_cleanup_handles_shared_sources_and_pending_deletions(library):
+    key = prepared(library)
+    scene = library.describe()["scenes"][1]
+    shared = library.cache / "tiles" / TILE / "polygon.geojson"
+    protected = next((library.cache / "merged").glob(key+"-*.geojson"))
+    files = unused_files(library)
+    unowned = files[0].parent / "notes.json"
+    unowned.write_text("keep")
+    extra = library.cache / "merged" / ("gba-"+"1"*24+"-"+"2"*64+".geojson")
+    extra.write_bytes(b"obsolete")
+    if os.name != "nt":
+        link = files[0].parent / "odbl.geojson"
+        link.symlink_to(shared)
+    token = library.remove(key, scene["generation"], "delete", "home")
+    summary = library.storage()
+    assert summary["pending_bytes"] == scene["size_bytes"]
+    assert summary["partial_bytes"] == 4
+    assert summary["unused_files"] == 4 and summary["unused_bytes"] == 20
+    assert summary["cache_bytes"] > summary["unused_bytes"]
+    assert summary["disk_bytes"] >= summary["free_bytes"] > 0
+    assert library.clean_cache(summary["revision"]) == 20
+    assert all(not path.exists() for path in files + [extra])
+    assert shared.exists() and protected.exists() and unowned.read_text() == "keep"
+    if os.name != "nt":
+        assert link.is_symlink()
+    assert (library.cache / "representative_lod1.geojson").exists()
+    assert library.storage()["unused_bytes"] == 0
+    assert library.restore(token) == key
+    assert library.storage()["scenes_bytes"] == scene["size_bytes"]
+
+
+def test_cleanup_detects_locks_replacements_and_stale_estimates(library):
+    plan = library.estimate(AREA)
+    part, *others = unused_files(library)
+    lock = part.with_name(part.name + ".lock")
+    lock.mkdir()
+    snapshot = library.storage()
+    lock.rmdir()
+    with pytest.raises(SceneConflict, match="changed"):
+        library.clean_cache(snapshot["revision"])
+    snapshot = library.storage()
+    part.write_bytes(b"updated")
+    with pytest.raises(SceneConflict, match="changed"):
+        library.clean_cache(snapshot["revision"])
+    assert part.exists() and all(p.exists() for p in others)
+    snapshot = library.storage()
+    with use_cache(library.cache):
+        with pytest.raises(SceneConflict, match="busy"):
+            library.clean_cache(snapshot["revision"])
+    with library.estimating:
+        with pytest.raises(SceneConflict, match="Wait"):
+            library.clean_cache(snapshot["revision"])
+    library.clean_cache(snapshot["revision"])
+    with pytest.raises(ValueError, match="Review"):
+        library.prepare(plan["token"])
+
+
+def test_hidden_import_protects_downloads_and_keeps_name(library):
+    key = prepared(library)
+    external = library.generated / "import"
+    (library.library / key).rename(external)
+    item = library.describe()["scenes"][1]
+    original = (external / "scene_metadata.json").read_bytes()
+    library.rename(item["key"], item["generation"], item["label"], "Paris")
+    token = library.remove(item["key"], item["generation"], "hide", "home")
+    assert library.storage()["unused_bytes"] == 0
+    assert library.storage()["scenes_bytes"] == item["size_bytes"]
+    assert library.describe()["removed"][0]["label"] == "Paris"
+    library.restore(token)
+    assert library.describe()["scenes"][1]["label"] == "Paris"
+    assert (external / "scene_metadata.json").read_bytes() == original
+
+
+def test_cache_cleanup_requires_known_provenance(library):
+    key = prepared(library)
+    path = library.library / key / "scene_metadata.json"
+    meta = json.loads(path.read_text())
+    del meta["gba"]["tile_ids"]
+    path.write_text(json.dumps(meta))
+    snapshot = library.storage()
+    assert snapshot["blocked"] and not snapshot["unused_files"]
+    with pytest.raises(SceneConflict):
+        library.clean_cache(snapshot["revision"])
+
+
+def test_new_download_lock_aborts_cleanup_before_removing_any_file(library):
+    paths = unused_files(library)
+    files = inventory(library.cache, [])
+    with use_cache(library.cache, cleaning=True):
+        (paths[0].parent / "polygon.geojson.lock").mkdir()
+        with pytest.raises(FileExistsError):
+            clear_unused(library.cache, files)
+    assert all(path.exists() for path in paths)
+    assert not (paths[0].parent / "lod1.json.lock").exists()
+    assert (library.cache / "tiles" / TILE / "polygon.geojson").is_file()
+
+
+def test_cache_review_is_invalid_after_publishing_a_scene(library):
+    review = library.storage()
+    assert review["unused_files"] == 3
+    key = prepared(library)
+    with pytest.raises(SceneConflict, match="changed"):
+        library.clean_cache(review["revision"])
+    assert library.storage()["unused_files"] == 0
+    assert (library.cache / "tiles" / TILE / "lod1.json").is_file()
+    (library.library / key / "scene_metadata.json").write_text("broken")
+    with pytest.raises(SceneConflict, match="references"):
+        library.clean_cache(review["revision"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Requires unprivileged directory symlinks")
+def test_cache_cleanup_skips_unrecognized_and_linked_trees(library, tmp_path):
+    external = tmp_path / "unrelated"
+    external.mkdir()
+    keep = external / "lod1.json"
+    keep.write_text("private")
+    (library.cache / "tiles" / "w005_n55_e000_n50").symlink_to(external, target_is_directory=True)
+    unknown = library.cache / "tiles" / "other"
+    unknown.mkdir()
+    (unknown / "lod1.json").write_text("private")
+    review = library.storage()
+    assert review["unused_files"] == 3
+    library.clean_cache(review["revision"])
+    assert keep.read_text() == (unknown / "lod1.json").read_text() == "private"
+
+
 def test_server_switch_and_stale_clients(library, monkeypatch, tmp_path):
     first = prepared(library)
     second = library.estimate(dict(AREA, include_odbl=False))
@@ -332,6 +503,20 @@ def test_server_switch_and_stale_clients(library, monkeypatch, tmp_path):
         assert library.describe()["job"] is None
         restored = manage("restore", version=state.scene_token, token=deleted["token"])
         assert restored["removed"] == [] and restored["scenes"][1]["key"] == key
+        assert state.manifest.scene_id == first
+        saved = restored["scenes"][1]
+        renamed = manage("rename", version=state.scene_token, key=key, generation=generation,
+                         previous=saved["label"], label="Renamed")
+        assert renamed["scenes"][1]["label"] == "Renamed"
+        unused_files(library)
+        with urlopen(url+"explorer/storage", timeout=5) as response:
+            storage = json.load(response)
+        assert storage["unused_bytes"] == 12
+        with pytest.raises(HTTPError) as error:
+            manage("clear-cache", version=original, revision=storage["revision"])
+        assert error.value.code == 409
+        cleared = manage("clear-cache", version=storage["version"], revision=storage["revision"])
+        assert cleared["unused_bytes"] == 0 and cleared["cleared_bytes"] == 12
         assert state.manifest.scene_id == first
     finally:
         server.shutdown()

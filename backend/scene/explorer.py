@@ -14,6 +14,7 @@ import time
 import urllib.request
 from uuid import uuid4
 
+from backend.scene.gba_cache import clear_unused, inventory, use_cache
 from backend.scene.gba_import import build_gba_scene
 from backend.scene.gba_source import (
     GbaSelection, GbaSourceError, GbaTile, USER_AGENT,
@@ -21,7 +22,7 @@ from backend.scene.gba_source import (
 )
 from backend.scene.geodesy import LocalFrame
 from backend.scene.geojson_buildings import GeoJsonBuildOptions
-from backend.scene.scene_library import SceneConflict, SceneLibrary
+from backend.scene.scene_library import SceneConflict, SceneLibrary, scene_size
 from backend.scene.scene_publish import exclusive_writer
 
 
@@ -121,6 +122,45 @@ class SceneExplorer(SceneLibrary):
                     raise SceneConflict("This area is being prepared.")
             return super().restore(token)
 
+    def _cache_inventory(self):
+        entries, removed = self._catalog(for_storage=True)
+        metadata = [meta for _, _, meta in entries]
+        metadata.extend(meta for _, _, _, meta, _ in removed)
+        return inventory(self.cache, metadata), entries, removed
+
+    def storage(self):
+        with self.lock:
+            files, entries, removed = self._cache_inventory()
+            # Include hidden imports in the disk total. Undoable scenes still occupy disk.
+            sizes = [scene_size(root) for _, root, _ in entries if root.exists()]
+            pending = [scene_size(root) for _, _, root, _, _ in removed]
+            usage = shutil.disk_usage(self.generated if self.generated.exists() else self.generated.parent)
+            return dict(
+                scenes_bytes=None if None in sizes else sum(sizes),
+                pending_bytes=None if None in pending else sum(pending),
+                cache_bytes=files.total, free_bytes=usage.free, disk_bytes=usage.total,
+                unused_bytes=files.reclaimable, unused_files=len(files.candidates), partial_bytes=files.partial_bytes,
+                revision=files.revision, blocked=files.blocked or self.library.is_symlink(),
+            )
+
+    def clean_cache(self, revision):
+        with self.lock:
+            if self.estimating.locked() or (self.job and self.job["status"] in ACTIVE):
+                raise SceneConflict("Wait for preparation to finish.")
+            if self.library.is_symlink() or self.cache.is_symlink() or not self.cache.is_dir():
+                raise SceneConflict("Download cache unavailable.")
+            try:
+                with use_cache(self.cache, cleaning=True):
+                    files, _, _ = self._cache_inventory()
+                    if files.blocked or not files.candidates or revision != files.revision:
+                        raise SceneConflict("Cache changed. Review storage again.")
+                    clear_unused(self.cache, files)
+                    self.plans = {token: plan for token, plan in self.plans.items()
+                                  if not any(path in files.candidates for path in plan.cached)}
+                    return files.reclaimable
+            except OSError as exc:
+                raise SceneConflict("Cache busy or unavailable. Refresh storage and retry.") from exc
+
     def estimate(self, payload: dict):
         selection = area(payload)
         odbl = payload.get("include_odbl", True)
@@ -208,7 +248,7 @@ class SceneExplorer(SceneLibrary):
 
     def _run(self, plan: Plan):
         try:
-            with tempfile.TemporaryDirectory(dir=self.library, prefix=".building-") as tmp:
+            with use_cache(self.cache), tempfile.TemporaryDirectory(dir=self.library, prefix=".building-") as tmp:
                 root = Path(tmp) / "scene"
                 lon, lat = plan.selection.center
                 build_gba_scene(

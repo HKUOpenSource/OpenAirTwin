@@ -160,6 +160,7 @@ class AppState:
         ensure_scene_layout(config.SCENE_ROOT)
         self.manifest: SceneManifest = load_scene_manifest(config.SCENE_ROOT)
         self.manifest_lookup = self.manifest.mesh_lookup
+        self.home_tiles = len(self.manifest.tiles)
         self.rt_scene_builder = TileSceneXmlBuilder(
             config.SCENE_ROOT,
             config.GENERATED_ROOT / "rt_scene_xml",
@@ -196,14 +197,28 @@ class AppState:
 
     def explore(self):
         with self.scene_lock:
-            return dict(active=self.scene_key, version=self.scene_token, **self.explorer.describe(self.scene_key))
+            catalog = self.explorer.describe(self.scene_key)
+            home = catalog["scenes"][0]
+            if home["tiles"] is None:
+                home["tiles"] = self.home_tiles
+            return dict(active=self.scene_key, version=self.scene_token, **catalog)
+
+    def storage(self):
+        with self.scene_lock:
+            return dict(version=self.scene_token, **self.explorer.storage())
 
     def manage_scene(self, action, data):
         with self.scene_lock:
             if data.get("version") != self.scene_token:
                 raise SceneConflict("The active scene changed. Reload this page.")
             try:
-                if action == "restore":
+                if action == "clear-cache":
+                    cleared = self.explorer.clean_cache(data.get("revision"))
+                    return dict(cleared_bytes=cleared, **self.storage())
+                if action == "rename":
+                    self.explorer.rename(data.get("key"), data.get("generation"), data.get("previous"), data.get("label"))
+                    token = None
+                elif action == "restore":
                     self.explorer.restore(data.get("token"))
                     token = None
                 else:
@@ -262,6 +277,8 @@ class AppState:
                 self.rt_runtime.scene_builder = rt_scene_builder
                 self.manifest = manifest
                 self.manifest_lookup = manifest_lookup
+                if self.scene_key == "home":
+                    self.home_tiles = len(manifest.tiles)
 
     def download_and_integrate_tile(self, tile_id: str, *, progress_cb=None, cancel_check=None) -> dict:
         if not allows_tile_downloads(self.manifest.metadata):
@@ -620,7 +637,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self.send_json(explorer.prepare(data.get("token")), code=202)
         elif path == "/api/explorer/cancel":
             self.send_json(explorer.cancel(data.get("id")))
-        elif path in ("/api/explorer/delete", "/api/explorer/hide", "/api/explorer/restore"):
+        elif path in ("/api/explorer/delete", "/api/explorer/hide", "/api/explorer/restore",
+                      "/api/explorer/rename", "/api/explorer/clear-cache"):
             self.send_json(self.app_state.manage_scene(path.rsplit("/", 1)[1], data))
         elif path == "/api/explorer/activate":
             self.send_json(self.app_state.activate(data.get("key"), data.get("version")))
@@ -634,8 +652,13 @@ class RequestHandler(BaseHTTPRequestHandler):
             if path == "/api/explorer":
                 self.send_json(self.app_state.explore())
                 return
+            if path == "/api/explorer/storage":
+                self.send_json(self.app_state.storage())
+                return
             with self.scene_request(path):
                 self._dispatch_get(path)
+        except SceneConflict as exc:
+            self.send_json({"ok": False, "error": str(exc)}, code=409)
         except SceneNotReady as exc:
             self.send_json({"ok": False, "error": exc.message, "status": exc.status}, code=409)
         except (BrokenPipeError, ConnectionResetError):

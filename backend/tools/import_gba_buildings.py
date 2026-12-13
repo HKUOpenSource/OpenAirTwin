@@ -7,6 +7,7 @@ import shlex
 import sys
 
 from backend import config
+from backend.scene.gba_cache import use_cache
 from backend.scene.gba_import import build_gba_scene
 from backend.scene.scene_publish import check_destination
 from backend.scene.gba_source import (
@@ -180,14 +181,15 @@ def _run(args: argparse.Namespace) -> None:
     print("Dataset   : " + ("GBA.LoD1 + GBA.Polygon + GBA.ODbLPolygon" if args.include_odbl else "GBA.LoD1 + GBA.Polygon (Part II only)"))
 
     label = args.label or f"GlobalBuildingAtlas {', '.join(tile.tile_id for tile in tiles)}"
-    result = build_gba_scene(
-        selection=selection, tiles=tiles, cache=cache, include_odbl=args.include_odbl,
-        refresh=args.refresh, progress_cb=progress,
-        options=GeoJsonBuildOptions(
-            **build_options, input_path=cache, scene_id=args.scene_id or _slug(f"gba_{tiles[0].tile_id}"),
-            scene_label=label, place_label=args.place_label or label,
-        ),
-    )
+    with use_cache(cache):
+        result = build_gba_scene(
+            selection=selection, tiles=tiles, cache=cache, include_odbl=args.include_odbl,
+            refresh=args.refresh, progress_cb=progress,
+            options=GeoJsonBuildOptions(
+                **build_options, input_path=cache, scene_id=args.scene_id or _slug(f"gba_{tiles[0].tile_id}"),
+                scene_label=label, place_label=args.place_label or label,
+            ),
+        )
 
     print()
     print(f"Scene root      : {result.scene_root}")

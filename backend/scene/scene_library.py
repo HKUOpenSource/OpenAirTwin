@@ -41,7 +41,7 @@ def _action(key, generation):
     return None
 
 
-def _size(root: Path):
+def scene_size(root: Path):
     """Logical bytes in this scene only. Never follow links into other data."""
     def fail(exc):
         raise exc
@@ -53,14 +53,25 @@ def _size(root: Path):
         return None
 
 
-def _metadata(root: Path):
+def _coordinates(value, length):
+    if (isinstance(value, list) and len(value) == length
+            and all(type(v) in (int, float) and abs(v) <= (90 if i % 2 else 180)
+                    for i, v in enumerate(value))):
+        return value
+    return None
+
+
+def _metadata(root: Path, *, strict=False):
     marker = root / IMPORT_MARKER
-    if (root.is_symlink() or marker.is_symlink() or not marker.is_file()
-            or (root / "scene_metadata.json").is_symlink()):
+    if root.is_symlink() or not marker.is_file():
         return None
     try:
+        if marker.is_symlink() or (root / "scene_metadata.json").is_symlink():
+            raise ValueError("Unexpected symbolic link")
         meta = load_scene_metadata(root)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        if strict:
+            raise SceneConflict("Cannot verify scene references. Check the scene files.") from exc
         return None
     return meta if meta.get("provider") == "globalbuildingatlas" else None
 
@@ -151,7 +162,7 @@ class SceneLibrary:
             return []
         return [path for path in self.library.iterdir() if not path.is_symlink()]
 
-    def _catalog(self):
+    def _catalog(self, *, for_storage=False):
         items = self._items()
         hidden = {}
         removed = []
@@ -165,25 +176,29 @@ class SceneLibrary:
             if match and item.is_dir():
                 expires, key, generation, token = match.groups()
                 if int(expires) > now:
-                    meta = _metadata(item)
+                    meta = _metadata(item, strict=for_storage)
+                    if for_storage and (not meta or meta.get("generation_id") != generation):
+                        raise SceneConflict("Cannot verify a pending deletion.")
                     if meta and meta.get("generation_id") == generation:
                         removed.append((token, key, item, meta, int(expires)))
         entries = [("home", self.home, load_scene_metadata(self.home))]
         for root in sorted(items):
             if root.name.startswith("gba-") and root != self.home:
-                meta = _metadata(root)
+                meta = _metadata(root, strict=for_storage)
+                if for_storage and _MANAGED.fullmatch(root.name) and (not meta or meta.get("scene_id") != root.name):
+                    raise SceneConflict("Cannot verify a local scene.")
                 if meta and meta.get("scene_id") == root.name:
                     entries.append((root.name, root, meta))
         if self.generated.is_dir():
             for root in sorted(self.generated.iterdir()):
                 if root.name.startswith(".") or root == self.home or root == self.library:
                     continue
-                meta = _metadata(root)
+                meta = _metadata(root, strict=for_storage)
                 if not meta:
                     continue
                 key = "local-" + hashlib.sha256(root.name.encode()).hexdigest()[:24]
                 record = hidden.get((key, str(meta.get("generation_id"))))
-                if record:
+                if record and not for_storage:
                     marker, token = record
                     removed.append((token, key, marker, meta, None))
                 else:
@@ -193,6 +208,44 @@ class SceneLibrary:
     def scenes(self):
         with self.lock:
             return self._catalog()[0]
+
+    def _display_name(self, key, meta):
+        generation = meta.get("generation_id")
+        if _action(key, generation):
+            path = self.library / f".name-{key}-{generation}"
+            try:
+                if not path.is_symlink() and path.is_file() and path.stat().st_size <= 320:
+                    label = path.read_text(encoding="utf-8").strip()
+                    if label:
+                        return label
+            except (ValueError, OSError):
+                pass
+        return meta.get("label") or ("Hong Kong · Open3D HK" if key == "home" else key)
+
+    def rename(self, key, generation, previous, label):
+        """Name a specific generation in the library without editing the source or scene ID."""
+        if not isinstance(label, str) or not label.strip() or len(label) > 80 or not label.isprintable():
+            raise ValueError("Use a scene name of 1–80 printable characters.")
+        with self.lock:
+            if (not isinstance(key, str) or not _action(key, generation)
+                    or self.library.is_symlink() or not any(k == key for k, _, _ in self.scenes())):
+                raise SceneConflict("This scene cannot be renamed.")
+            self.library.mkdir(exist_ok=True)
+            with exclusive_writer(self.library / f".{key}.import-lock"):
+                meta = next((m for k, _, m in self.scenes() if k == key), None)
+                if (not meta or meta.get("generation_id") != generation
+                        or self._display_name(key, meta) != previous):
+                    raise SceneConflict("Scene changed. Refresh My scenes.")
+                target = self.library / f".name-{key}-{generation}"
+                if target.is_symlink():
+                    raise SceneConflict("Unsafe name record.")
+                temp = self.library / f".name-{uuid4().hex}.tmp"
+                try:
+                    with temp.open("x", encoding="utf-8") as handle:
+                        handle.write(label.strip())
+                    temp.replace(target)
+                finally:
+                    temp.unlink(missing_ok=True)
 
     def describe(self, active="home"):
         with self.lock:
@@ -209,16 +262,22 @@ class SceneLibrary:
                 action = None if key in ("home", active) else _action(key, generation)
                 identity = (key, str(generation))
                 if identity not in self._sizes:
-                    self._sizes[identity] = _size(root)
+                    self._sizes[identity] = scene_size(root)
+                gba = meta.get("gba") if isinstance(meta.get("gba"), dict) else {}
+                ids = gba.get("tile_ids")
                 scenes.append(dict(
-                    key=key, label=meta.get("label") or "Hong Kong · Open3D HK",
+                    key=key, label=self._display_name(key, meta),
+                    can_rename=bool(_action(key, generation)),
+                    bounds=_coordinates(gba.get("selection_wgs84"), 4),
+                    source_tiles=ids if isinstance(ids, list) and all(isinstance(i, str) for i in ids) else [],
+                    odbl=gba.get("odbl_polygons_included"),
                     provider=meta.get("provider", "open3dhk"), buildings=meta.get("building_count"),
-                    tiles=meta.get("tile_count"), center=meta.get("origin_wgs84"),
+                    tiles=meta.get("tile_count"), center=_coordinates(meta.get("origin_wgs84"), 2),
                     generation=generation, removal=action, size_bytes=self._sizes[identity],
                 ))
             live_keys = {scene["key"] for scene in scenes}
             return dict(scenes=scenes, removed=[
-                dict(token=token, key=key, label=meta.get("label") or key,
+                dict(token=token, key=key, label=self._display_name(key, meta),
                      remaining_ms=max(0, expires - _now_ms()) if expires else None)
                 for token, key, _, meta, expires in removed if key not in live_keys
             ])
@@ -297,6 +356,7 @@ class SceneLibrary:
                     with exclusive_writer(self.library / f".{key}.import-lock"), _lease(item, exclusive=True):
                         _validate(item, key, generation)
                         shutil.rmtree(item)
+                        (self.library / f".name-{key}-{generation}").unlink(missing_ok=True)
                 except (OSError, ValueError, SceneConflict):
                     _LOG.warning("Could not safely purge %s", item.name)
             self._schedule_cleanup(retry=True)
