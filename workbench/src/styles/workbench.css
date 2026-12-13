@@ -217,6 +217,25 @@
     .oat-topbar:has(.oat-basemap-compact) .oat-topbar-center {
       grid-area: 2 / 1 / 3 / -1;
     }
+
+    /* Keep the inspector tabs accessible when the rail fills the screen. */
+    .oat-workspace:has(.oat-basemap-status) {
+      --oat-topbar-height: 110px;
+    }
+
+    .oat-topbar:has(.oat-basemap-status) {
+      padding-block-end: 38px;
+    }
+
+    .oat-basemap-status {
+      inset: auto 8px 4px;
+      height: 30px;
+      justify-content: center;
+      padding: 0;
+      border: 0;
+      box-shadow: none;
+      background: transparent;
+    }
   }
 
   .oat-brand {

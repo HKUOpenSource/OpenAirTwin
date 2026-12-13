@@ -557,6 +557,9 @@ test("a failed basemap retries in place without changing the loaded tiles", asyn
   await expect(retry).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 375, height: 740 });
   await expect(retry).toBeInViewport({ ratio: 1 });
+  const message = await status.boundingBox();
+  const stage = await page.locator(".oat-stage").boundingBox();
+  expect(message.y + message.height).toBeLessThanOrEqual(stage.y);
   await page.unroute(style, fail);
   await retry.click();
   await expect(attribution).toBeVisible({ timeout: 22000 });
