@@ -126,6 +126,18 @@ def test_single_point_contact_preserves_courtyard_as_open_space(tmp_path):
     assert receivers(root, result.default_tile_ids, [(10, 20), (25, 20)]) == [True, False]
 
 
+def connected_vertices(mesh, start):
+    """Walk mesh edges without the optional SciPy dependency of trimesh.body_count."""
+    neighbours = mesh.vertex_neighbors
+    reached, pending = set(), [start]
+    while pending:
+        vertex = pending.pop()
+        if vertex not in reached:
+            reached.add(vertex)
+            pending.extend(neighbours[vertex])
+    return reached
+
+
 def test_projection_precision_split_preserves_both_sides_and_rejects_bad_source(tmp_path):
     root = tmp_path / "scene"
     # Valid input with a sub-float32 neck. Both wings must survive its collapse.
@@ -138,7 +150,12 @@ def test_projection_precision_split_preserves_both_sides_and_rejects_bad_source(
     assert (result.building_count, result.skipped_count) == (1, 2)
     assert load_scene_metadata(root)["repaired_feature_count"] == 1
     mesh = trimesh.load(next(root.rglob("*_buildings.ply")), process=False)
-    assert mesh.is_volume and mesh.body_count == 2
+    assert mesh.is_volume
+    # Each wing must be connected, with no edge bridging the collapsed neck.
+    x = mesh.vertices[:, 0]
+    assert np.all(x != 0)
+    assert connected_vertices(mesh, x.argmin()) == set(np.flatnonzero(x < 0))
+    assert connected_vertices(mesh, x.argmax()) == set(np.flatnonzero(x > 0))
     assert mesh.volume == pytest.approx(3200 * 0.99330562, rel=0.001)
     assert receivers(root, result.default_tile_ids, [(-5, 993), (0, 993), (5, 993)]) == [False, True, False]
 
