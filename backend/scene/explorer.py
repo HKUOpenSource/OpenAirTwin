@@ -21,7 +21,8 @@ from backend.scene.gba_source import (
 )
 from backend.scene.geodesy import LocalFrame
 from backend.scene.geojson_buildings import GeoJsonBuildOptions
-from backend.scene.scene_catalog import IMPORT_MARKER, load_scene_metadata
+from backend.scene.scene_library import SceneConflict, SceneLibrary
+from backend.scene.scene_publish import exclusive_writer
 
 
 MAX_SPAN_M = 20000
@@ -82,13 +83,10 @@ class Plan:
     expires: float
 
 
-class SceneExplorer:
+class SceneExplorer(SceneLibrary):
     def __init__(self, generated: Path, home: Path):
-        self.generated = generated.resolve()
-        self.home = home.resolve()
+        super().__init__(generated, home)
         self.cache = self.generated / "gba-cache"
-        self.library = self.generated / "world-scenes"
-        self.lock = threading.Lock()
         self.plans: dict[str, Plan] = {}
         self.job: dict | None = None
         self.cancelled = threading.Event()
@@ -96,38 +94,32 @@ class SceneExplorer:
         self.last_space_check = 0.0
         self.estimating = threading.Lock()
 
-    def scenes(self):
-        """Discover importer-owned directories only. Keys are never interpreted as paths."""
-        yield "home", self.home, load_scene_metadata(self.home)
-        for parent in (self.library, self.generated):
-            if not parent.is_dir() or parent.is_symlink():
-                continue
-            for root in sorted(parent.iterdir()):
-                marker = root / IMPORT_MARKER
-                if (root.name.startswith(".") or root.is_symlink() or not marker.is_file()
-                        or marker.is_symlink() or (root / "scene_metadata.json").is_symlink()
-                        or root == self.home):
-                    continue
-                try:
-                    meta = load_scene_metadata(root)
-                except (OSError, ValueError):
-                    continue
-                if meta.get("provider") != "globalbuildingatlas":
-                    continue
-                key = root.name if parent == self.library else "local-" + hashlib.sha256(root.name.encode()).hexdigest()[:24]
-                if parent == self.library and (not key.startswith("gba-") or meta.get("scene_id") != key):
-                    continue
-                yield key, root, meta
-
-    def describe(self):
-        scenes = [
-            dict(key=key, label=meta.get("label") or "Hong Kong · Open3D HK",
-                 provider=meta.get("provider", "open3dhk"), buildings=meta.get("building_count"),
-                 tiles=meta.get("tile_count"), center=meta.get("origin_wgs84"))
-            for key, _, meta in self.scenes()
-        ]
+    def describe(self, active="home"):
         with self.lock:
-            return {"scenes": scenes, "job": self.job.copy() if self.job else None}
+            catalog = super().describe(active)
+            if self.job and self.job["status"] == "ready" and not any(
+                scene["key"] == self.job["key"] for scene in catalog["scenes"]
+            ):
+                self.job = None  # Removed by another server using this library.
+            return dict(catalog, job=self.job.copy() if self.job else None)
+
+    def remove(self, key, generation, action, active):
+        with self.lock:
+            if self.job and self.job["key"] == key and self.job["status"] in ACTIVE:
+                raise SceneConflict("Cancel preparation first.")
+            token = super().remove(key, generation, action, active)
+            self.plans = {k: plan for k, plan in self.plans.items() if plan.key != key}
+            if self.job and self.job["key"] == key:
+                self.job = None
+            return token
+
+    def restore(self, token):
+        with self.lock:
+            if self.job and self.job["status"] in ACTIVE:
+                pending = self._catalog()[1]
+                if any(handle == token and key == self.job["key"] for handle, key, *_ in pending):
+                    raise SceneConflict("This area is being prepared.")
+            return super().restore(token)
 
     def estimate(self, payload: dict):
         selection = area(payload)
@@ -199,6 +191,7 @@ class SceneExplorer:
             return self.job.copy()
 
     def close(self):
+        super().close()
         self.cancelled.set()
         if self.worker:
             self.worker.join(timeout=5)
@@ -230,7 +223,11 @@ class SceneExplorer:
                 with self.lock:
                     if self.cancelled.is_set():
                         raise Cancelled
-                    root.rename(self.library / plan.key)
+                    with exclusive_writer(self.library / f".{plan.key}.import-lock"):
+                        destination = self.library / plan.key
+                        if destination.exists() or destination.is_symlink():
+                            raise SceneConflict("This area already exists. Check My scenes.")
+                        root.rename(destination)
                     self.job.update(status="ready", progress=1, message="Ready to open")
         except Cancelled:
             with self.lock:

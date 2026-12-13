@@ -1,5 +1,6 @@
 """Local-only Explorer regressions. No public datasets or basemap required."""
 import json
+import os
 from threading import Event, Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -8,8 +9,9 @@ import pytest
 
 from backend import config
 from backend.rt.runtime import SceneNotReady
-from backend.scene import explorer
+from backend.scene import explorer, scene_library
 from backend.scene.scene_catalog import load_scene_metadata
+from backend.scene.scene_library import SceneConflict
 from backend.server import AppState, RequestHandler, ThreadingHTTPServer
 
 
@@ -124,6 +126,140 @@ def test_failed_import_never_publishes(library):
     assert len(library.describe()["scenes"]) == 1
 
 
+def test_delete_undo_and_rebuild(library):
+    plan = library.estimate(AREA)
+    key = prepared(library)
+    root = library.library / key
+    scene = library.describe()["scenes"][1]
+    generation = scene["generation"]
+    assert scene["size_bytes"] == sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+    assert scene["removal"] == "delete"
+    assert library.describe(key)["scenes"][1]["removal"] is None
+    for target, version, action, active in (
+        ("home", None, "delete", key), (key, generation, "delete", key),
+        (key, "f" * 32, "delete", "home"), (key, generation, "hide", "home"),
+        ("../gba-cache", generation, "hide", "home"),
+    ):
+        with pytest.raises(SceneConflict):
+            library.remove(target, version, action, active)
+    assert root.exists()
+
+    token = library.remove(key, generation, "delete", "home")
+    assert not root.exists()
+    assert library.describe()["job"] is None
+    assert (library.cache / "tiles" / TILE / "polygon.geojson").exists()
+    with pytest.raises(ValueError, match="Review"):
+        library.prepare(plan["token"])
+    with pytest.raises(SceneConflict):
+        library.remove(key, generation, "delete", "home")
+    with pytest.raises(SceneConflict):
+        library.restore("../../scene")
+    library.close()
+
+    reopened = explorer.SceneExplorer(library.generated, library.home)
+    try:
+        item, = reopened.describe()["removed"]
+        assert item["token"] == token and 0 < item["remaining_ms"] <= 30000
+        assert reopened.restore(token) == key
+        assert reopened.estimate(AREA)["ready"]
+        token = reopened.remove(key, generation, "delete", "home")
+        assert prepared(reopened) == key
+        assert reopened.describe()["removed"] == []
+        with pytest.raises(SceneConflict, match="recreated"):
+            reopened.restore(token)
+        with pytest.raises(SceneConflict, match="changed"):
+            reopened.remove(key, generation, "delete", "home")
+        assert root.exists()
+    finally:
+        reopened.close()
+
+
+def test_other_server_protects_startup_and_open_scenes(library):
+    key = prepared(library)
+    root = library.library / key
+    generation = load_scene_metadata(root)["generation_id"]
+    for home in (root, library.home):
+        other = explorer.SceneExplorer(library.generated, home)
+        try:
+            if home != root:
+                with other.opening(key, root):
+                    pass
+            with pytest.raises(SceneConflict, match="in use"):
+                library.remove(key, generation, "delete", "home")
+            assert root.exists()
+        finally:
+            other.close()
+    assert library.remove(key, generation, "delete", "home")
+
+
+def test_external_scene_hide_is_reversible_and_never_edits_files(library):
+    key = prepared(library)
+    root = library.generated / "cli-import"
+    (library.library / key).rename(root)
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    scene = library.describe()["scenes"][1]
+    assert scene["removal"] == "hide"
+    with pytest.raises(SceneConflict):
+        library.remove(scene["key"], scene["generation"], "delete", "home")
+    token = library.remove(scene["key"], scene["generation"], "hide", "home")
+    other = explorer.SceneExplorer(library.generated, library.home)
+    try:
+        assert len(other.scenes()) == 1
+        assert other.describe()["removed"][0]["remaining_ms"] is None
+        assert other.restore(token) == scene["key"]
+        assert library.describe()["scenes"][1] == scene
+        assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize("extra", [False, True])
+def test_cleanup_revalidates_ownership_and_preserves_unrelated_data(library, monkeypatch, extra):
+    now = scene_library._now_ms()
+    monkeypatch.setattr(scene_library, "_now_ms", lambda: now)
+    key = prepared(library)
+    root = library.library / key
+    generation = load_scene_metadata(root)["generation_id"]
+    unrelated = root / "notes.txt"
+    unrelated.write_text("keep")
+    with pytest.raises(SceneConflict, match="Unrecognized"):
+        library.remove(key, generation, "delete", "home")
+    assert unrelated.read_text() == "keep"
+    unrelated.unlink()
+    if os.name != "nt":
+        unrelated.symlink_to(library.cache, target_is_directory=True)
+        with pytest.raises(SceneConflict, match="Unrecognized"):
+            library.remove(key, generation, "delete", "home")
+        unrelated.unlink()
+    token = library.remove(key, generation, "delete", "home")
+    trash, = library.library.glob(".deleted-*")
+    if extra:
+        (trash / "notes.txt").write_text("keep")
+    now += 30001
+    with pytest.raises(SceneConflict, match="expired"):
+        library.restore(token)
+    library._cleanup()
+    assert trash.exists() == extra
+    assert library.describe()["removed"] == []
+    assert library.cache.exists()
+
+
+def test_cleanup_resumes_after_server_restart(library, monkeypatch):
+    key = prepared(library)
+    generation = load_scene_metadata(library.library / key)["generation_id"]
+    library.remove(key, generation, "delete", "home")
+    library.close()
+    now = scene_library._now_ms() + 31000
+    monkeypatch.setattr(scene_library, "_now_ms", lambda: now)
+    other = explorer.SceneExplorer(library.generated, library.home)
+    try:
+        other._timer.join(timeout=5)
+        assert not list(library.library.glob(".deleted-*"))
+        assert other.estimate(AREA)["cached"] == 3
+    finally:
+        other.close()
+
+
 def test_server_switch_and_stale_clients(library, monkeypatch, tmp_path):
     first = prepared(library)
     second = library.estimate(dict(AREA, include_odbl=False))
@@ -174,7 +310,28 @@ def test_server_switch_and_stale_clients(library, monkeypatch, tmp_path):
             with pytest.raises(HTTPError) as error:
                 urlopen(request, timeout=5)
             assert error.value.code == 409
+
+        def manage(action, **payload):
+            request = Request(url+"explorer/"+action, json.dumps(payload).encode(), {
+                "Content-Type": "application/json", "X-OAT-Explorer": "1",
+            })
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        generation = load_scene_metadata(library.library / key)["generation_id"]
+        with pytest.raises(HTTPError) as error:
+            manage("delete", version=state.scene_token, key=key, generation=generation)
+        assert error.value.code == 409
         assert state.activate("home", state.scene_token)["ok"]
+        assert state.manifest.scene_id == first
+        with pytest.raises(HTTPError) as error:
+            manage("delete", version=original, key=key, generation=generation)
+        assert error.value.code == 409
+        deleted = manage("delete", version=state.scene_token, key=key, generation=generation)
+        assert deleted["active"] == "home" and len(deleted["scenes"]) == 1
+        assert library.describe()["job"] is None
+        restored = manage("restore", version=state.scene_token, token=deleted["token"])
+        assert restored["removed"] == [] and restored["scenes"][1]["key"] == key
         assert state.manifest.scene_id == first
     finally:
         server.shutdown()

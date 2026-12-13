@@ -27,6 +27,7 @@ from backend.jobs.tile_download_jobs import TileDownloadBusy, TileDownloadJobMan
 from backend.rt.common import antenna_array_capabilities
 from backend.rt.runtime import RTRuntime, SceneNotReady
 from backend.scene.explorer import SceneExplorer
+from backend.scene.scene_library import SceneConflict
 from backend.scene.incremental_tiles import download_stage_and_integrate_tile, normalize_tile_id
 from backend.scene.open3dhk_coverage import is_open3dhk_download_base_url, open3dhk_tile_is_downloadable
 from backend.scene.scene_catalog import allows_tile_downloads, load_scene_coverage
@@ -182,19 +183,34 @@ class AppState:
     def close(self) -> None:
         if self._closed:
             return
-        if hasattr(self, "explorer"):
-            self.explorer.close()
         try:
             self.radar_job_manager.shutdown()
         finally:
             try:
                 self.deepmimo_job_manager.shutdown()
             finally:
+                # Keep the scene leased until background jobs have stopped.
+                if hasattr(self, "explorer"):
+                    self.explorer.close()
                 self._closed = True
 
     def explore(self):
         with self.scene_lock:
-            return dict(active=self.scene_key, version=self.scene_token, **self.explorer.describe())
+            return dict(active=self.scene_key, version=self.scene_token, **self.explorer.describe(self.scene_key))
+
+    def manage_scene(self, action, data):
+        with self.scene_lock:
+            if data.get("version") != self.scene_token:
+                raise SceneConflict("The active scene changed. Reload this page.")
+            try:
+                if action == "restore":
+                    self.explorer.restore(data.get("token"))
+                    token = None
+                else:
+                    token = self.explorer.remove(data.get("key"), data.get("generation"), action, self.scene_key)
+            except OSError as exc:
+                raise SceneConflict("Scene unavailable. Check permissions or retry.") from exc
+            return dict(self.explore(), token=token)
 
     def activate(self, key, version):
         # No handler can enqueue work between the idle check and the root swap.
@@ -210,27 +226,28 @@ class AppState:
             root = next((path for k, path, _ in self.explorer.scenes() if k == key), None)
             if root is None:
                 raise ValueError("Unknown scene. Refresh My scenes.")
-            # Prepare and validate everything before invalidating the current RT generation.
-            manifest = load_scene_manifest(root)
-            if not manifest.tiles or manifest.integrity["missing_mesh_count"]:
-                raise ValueError("This scene has missing meshes or no tiles.")
-            if not allows_tile_downloads(manifest.metadata):
-                coverage = load_scene_coverage(root)
-                defaults = manifest.metadata.get("default_tile_ids")
-                if (not defaults or not set(defaults) <= manifest.tiles.keys()
-                        or coverage.get("generation_id") != manifest.metadata.get("generation_id")
-                        or coverage.get("scene_id") != manifest.scene_id
-                        or {t["id"] for t in coverage["tiles"]} != manifest.tiles.keys()):
-                    raise ValueError("This scene has incomplete or mismatched coverage.")
-            builder = TileSceneXmlBuilder(root, config.GENERATED_ROOT / "rt_scene_xml" / key)
-            self.rt_runtime.switch_builder(builder)
-            self.rt_scene_builder = builder
-            self.manifest = manifest
-            self.manifest_lookup = manifest.mesh_lookup
-            self.deepmimo_job_manager.scene_root = self.scene_root = root
-            self.scene_key = key
-            self.scene_token = uuid4().hex
-            return {"ok": True}
+            with self.explorer.opening(key, root):
+                # Prepare and validate everything before invalidating the current RT generation.
+                manifest = load_scene_manifest(root)
+                if not manifest.tiles or manifest.integrity["missing_mesh_count"]:
+                    raise ValueError("This scene has missing meshes or no tiles.")
+                if not allows_tile_downloads(manifest.metadata):
+                    coverage = load_scene_coverage(root)
+                    defaults = manifest.metadata.get("default_tile_ids")
+                    if (not defaults or not set(defaults) <= manifest.tiles.keys()
+                            or coverage.get("generation_id") != manifest.metadata.get("generation_id")
+                            or coverage.get("scene_id") != manifest.scene_id
+                            or {t["id"] for t in coverage["tiles"]} != manifest.tiles.keys()):
+                        raise ValueError("This scene has incomplete or mismatched coverage.")
+                builder = TileSceneXmlBuilder(root, config.GENERATED_ROOT / "rt_scene_xml" / key)
+                self.rt_runtime.switch_builder(builder)
+                self.rt_scene_builder = builder
+                self.manifest = manifest
+                self.manifest_lookup = manifest.mesh_lookup
+                self.deepmimo_job_manager.scene_root = self.scene_root = root
+                self.scene_key = key
+                self.scene_token = uuid4().hex
+                return {"ok": True}
 
     def reload_scene_catalog(self) -> None:
         with self.reload_lock:
@@ -603,6 +620,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self.send_json(explorer.prepare(data.get("token")), code=202)
         elif path == "/api/explorer/cancel":
             self.send_json(explorer.cancel(data.get("id")))
+        elif path in ("/api/explorer/delete", "/api/explorer/hide", "/api/explorer/restore"):
+            self.send_json(self.app_state.manage_scene(path.rsplit("/", 1)[1], data))
         elif path == "/api/explorer/activate":
             self.send_json(self.app_state.activate(data.get("key"), data.get("version")))
         else:
@@ -730,6 +749,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
             with self.scene_request(path):
                 self._dispatch_post(path)
+        except SceneConflict as exc:
+            self.send_json({"ok": False, "error": str(exc)}, code=409)
         except TileDownloadBusy as exc:
             self.send_json(
                 {
