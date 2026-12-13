@@ -315,6 +315,18 @@ function SceneInfo({
             <dd>{scene.buildings.toLocaleString()}</dd>
           </>
         ) : null}
+        {scene.repaired ? (
+          <>
+            <dt>Repaired footprints</dt>
+            <dd>{scene.repaired.toLocaleString()}</dd>
+          </>
+        ) : null}
+        {scene.skipped ? (
+          <>
+            <dt>Skipped footprints</dt>
+            <dd>{scene.skipped.toLocaleString()}</dd>
+          </>
+        ) : null}
         {scene.tiles != null ? (
           <>
             <dt>Scene tiles</dt>

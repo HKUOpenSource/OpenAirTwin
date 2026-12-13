@@ -15,6 +15,8 @@ export interface Scene {
   odbl: boolean | null;
   center: [number, number] | null;
   buildings: number | null;
+  repaired?: number | null;
+  skipped?: number | null;
   tiles: number | null;
 }
 export function sceneName(scene: Pick<Scene, "label">) {

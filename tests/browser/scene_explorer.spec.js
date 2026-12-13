@@ -7,7 +7,7 @@ async function openExplorer(page, {offline = false} = {}) {
     active: "home",
     scenes: [
       {key: "home", label: "Hong Kong", provider: "open3dhk"},
-      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, tiles: 4, generation: "v1", can_rename: true, bounds: [2.34, 48.85, 2.36, 48.87], source_tiles: ["e000_n50_e005_n45"], odbl: true, removal: "delete", size_bytes: 1048576},
+      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, repaired: 5, skipped: 2, tiles: 4, generation: "v1", can_rename: true, bounds: [2.34, 48.85, 2.36, 48.87], source_tiles: ["e000_n50_e005_n45"], odbl: true, removal: "delete", size_bytes: 1048576},
       {key: "import", label: "Futian", provider: "globalbuildingatlas", buildings: 28521, tiles: 36, generation: "v2", can_rename: true, removal: "hide", size_bytes: 100000000},
     ],
     job: null,
@@ -258,6 +258,8 @@ test("library search, sorting, details and rename preserve the active scene", as
   await expect(page.getByRole("button",{name:"Manage Futian"})).toHaveCount(0);
   await page.getByRole("button", {name:"Manage Paris"}).click();
   await page.getByText("Scene details", {exact:true}).click();
+  await expect(page.getByText("Repaired footprints")).toBeVisible();
+  await expect(page.getByText("Skipped footprints")).toBeVisible();
   await expect(page.getByText("48.86000, 2.35000")).toBeVisible();
   await expect(page.getByText("48.85000, 2.34000")).toBeVisible();
   await expect(page.getByText("e000_n50_e005_n45")).toBeVisible();

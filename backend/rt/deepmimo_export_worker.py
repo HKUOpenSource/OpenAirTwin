@@ -97,7 +97,7 @@ def _building_aabbs(
 
 
 def _outdoor_receivers(scene_root, tile_ids, points, roi_min, roi_max):
-    if load_scene_metadata(scene_root).get("building_index") == "footprint_npz_v1":
+    if load_scene_metadata(scene_root).get("building_index") in ("footprint_npz_v1", "footprint_npz_v2"):
         manifest = load_scene_manifest(scene_root)
         selected = set(tile_ids)
         paths = (scene_root / mesh.relative_path for mesh in manifest.meshes

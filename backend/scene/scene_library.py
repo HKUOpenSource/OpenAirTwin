@@ -273,6 +273,7 @@ class SceneLibrary:
                     access=gba.get("access", "full") if gba else None,
                     odbl=gba.get("odbl_polygons_included"),
                     provider=meta.get("provider", "open3dhk"), buildings=meta.get("building_count"),
+                    repaired=meta.get("repaired_feature_count"), skipped=meta.get("skipped_feature_count"),
                     tiles=meta.get("tile_count"), center=_coordinates(meta.get("origin_wgs84"), 2),
                     generation=generation, removal=action, size_bytes=self._sizes[identity],
                 ))

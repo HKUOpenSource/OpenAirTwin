@@ -80,3 +80,126 @@ def test_selected_grid_edges_and_complete_shared_mesh_at_high_latitude(tmp_path)
 def test_selection_budget_checked_before_allocating_unoccupied_tiles():
     with pytest.raises(ValueError, match="grid"):
         SelectionGrid([-0.2, -0.2, 0.2, 0.2], LocalFrame(0, 0), 1000, 2, 4_000_000)
+
+
+def receivers(root, ids, points):
+    from backend.rt.deepmimo_export_worker import _outdoor_receivers
+
+    xy = np.asarray(points, dtype=np.float32)
+    keep, _ = _outdoor_receivers(root, ids, xy, xy.min(axis=0), xy.max(axis=0))
+    return keep.tolist()
+
+
+def test_two_courtyards_shared_by_tiles_and_nested_separate_building(tmp_path):
+    from shapely.geometry import Point, Polygon
+
+    root = tmp_path / "scene"
+    outer = rectangle(460, -30, 540, 30)[::-1]
+    holes = [rectangle(470, -10, 490, 10)[::-1], rectangle(495, -10, 520, 10)]
+    build(root, [{"type": "MultiPolygon", "coordinates": [
+        [outer, *holes], [rectangle(501, -2, 505, 2)],
+    ]}])
+    manifest = load_scene_manifest(root)
+    west, east = sorted(manifest.tiles)
+    shared = next(m for m in manifest.meshes if m.category == "BUILDING" and len(m.tile_ids) == 2)
+    mesh = trimesh.load(root / shared.relative_path, process=False)
+    assert mesh.is_volume and mesh.euler_number == -2
+    roof = mesh.triangles[mesh.face_normals[:, 2] > 0.9]
+    for courtyard in (Point(480, 0), Point(500, 0)):
+        assert not any(Polygon(face[:, :2]).covers(courtyard) for face in roof)
+    probes = [(480, 0), (500, 0), (470, 0), (460, 0), (530, 0), (550, 0)]
+    # Interior and exterior walls are not outdoor receiver positions.
+    for ids in ([west], [east], [west, east]):
+        assert receivers(root, ids, probes) == [True, True, False, False, False, True]
+    assert receivers(root, [west, east], [(503, 0)]) == [False]
+
+
+def test_single_point_contact_preserves_courtyard_as_open_space(tmp_path):
+    root = tmp_path / "scene"
+    shell = rectangle(0, 0, 40, 40)
+    hole = [(0, 20), (10, 12), (20, 20), (10, 28), (0, 20)]
+    result = build(root, [polygon(shell, hole)])
+    assert load_scene_metadata(root)["repaired_feature_count"] == 1
+    mesh = trimesh.load(next(root.rglob("*_buildings.ply")), process=False)
+    assert mesh.is_volume and mesh.euler_number == 0
+    assert receivers(root, result.default_tile_ids, [(10, 20), (25, 20)]) == [True, False]
+
+
+def test_projection_precision_split_preserves_both_sides_and_rejects_bad_source(tmp_path):
+    root = tmp_path / "scene"
+    # Valid input with a sub-float32 neck. Both wings must survive its collapse.
+    y0, y1 = 1000 - 1e-6, 1000 + 1e-6
+    connected = [(-10, 990), (-2, 990), (-2, y0), (2, y0), (2, 990), (10, 990),
+                 (10, 1010), (2, 1010), (2, y1), (-2, y1), (-2, 1010), (-10, 1010), (-10, 990)]
+    bowtie = [(0, 0), (20, 20), (20, 0), (0, 15), (0, 0)]
+    outside_hole = polygon(rectangle(30, 0, 50, 20), rectangle(60, 0, 70, 10))
+    result = build(root, [polygon(connected), polygon(bowtie), outside_hole])
+    assert (result.building_count, result.skipped_count) == (1, 2)
+    assert load_scene_metadata(root)["repaired_feature_count"] == 1
+    mesh = trimesh.load(next(root.rglob("*_buildings.ply")), process=False)
+    assert mesh.is_volume and mesh.body_count == 2
+    assert mesh.volume == pytest.approx(3200 * 0.99330562, rel=0.001)
+    assert receivers(root, result.default_tile_ids, [(-5, 993), (0, 993), (5, 993)]) == [False, True, False]
+
+
+def test_previous_single_ring_index_remains_readable(tmp_path):
+    root = tmp_path / "scene"
+    result = build(root, [polygon(rectangle(0, 0, 10, 10))])
+    index = next(root.rglob("*.npz"))
+    with np.load(index) as data:
+        arrays = {name: data[name] for name in ("points", "boxes", "offsets")}
+    np.savez(index, **arrays)
+    meta = load_scene_metadata(root)
+    meta["building_index"] = "footprint_npz_v1"
+    (root / "scene_metadata.json").write_text(json.dumps(meta))
+    assert receivers(root, result.default_tile_ids, [(5, 5), (20, 20)]) == [False, True]
+
+
+def test_selection_inside_a_courtyard_does_not_load_a_surrounding_shell(tmp_path):
+    root = tmp_path / "scene"
+    selection = GbaSelection.from_center_radius_m(0, 0, 50)
+    result = build(root, [
+        polygon(rectangle(-200, -200, 200, 200), rectangle(-100, -100, 100, 100)),
+        polygon(rectangle(10, 10, 20, 20)),
+    ], selection=selection)
+    assert result.building_count == 1 and result.tile_count == 1
+    assert receivers(root, result.default_tile_ids, [(0, 0), (15, 15)]) == [True, False]
+
+
+def test_courtyard_overhead_los_and_wall_occlusion_cpu(tmp_path):
+    import os
+    import time
+
+    if os.environ.get("OAT_RUN_REAL_RUNTIME_TESTS") != "1":
+        pytest.skip("requires full runtime and LLVM")
+    import sionna.rt  # Initialize Dr.Jit before the scene loader thread.
+    from backend.rt.runtime import RTRuntime
+    from backend.rt.solve_link import solve_link
+    from backend.scene.tile_scene_xml import TileSceneXmlBuilder
+
+    root = tmp_path / "scene"
+    result = build(root, [polygon(rectangle(-20, -20, 20, 20), rectangle(-8, -8, 8, 8))],
+                   selection=GbaSelection.from_center_radius_m(0, 0, 50))
+    runtime = RTRuntime(3.5e9, TileSceneXmlBuilder(root, tmp_path / "xml"))
+    runtime.request_scene_selection(list(result.default_tile_ids))
+    deadline = time.monotonic() + 30
+    while runtime.status_dict()["status"] == "loading" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert runtime.status_dict()["status"] == "ready"
+    solver = dict(max_depth=1, samples_per_src=64, max_num_paths_per_src=8,
+                  specular_reflection=False, refraction=False)
+    for rx, expected in [([1, 1, 16], 1), ([30, 0, 2], 0)]:
+        response = solve_link(runtime, {"tx": {"position": [0, 0, 2]},
+                                        "rx": {"position": rx}, "solver": solver})
+        assert response["summary"]["los_paths"] == expected
+
+
+def test_missing_ring_groups_never_turn_a_courtyard_into_a_solid(tmp_path):
+    root = tmp_path / "scene"
+    result = build(root, [polygon(rectangle(-20, -20, 20, 20), rectangle(-10, -10, 10, 10))])
+    index = next(root.rglob("*.npz"))
+    with np.load(index) as data:
+        arrays = {name: data[name] for name in ("points", "boxes", "offsets")}
+    np.savez(index, **arrays)
+    with pytest.raises(ValueError, match="footprint index"):
+        receivers(root, result.default_tile_ids, [(0, 0)])

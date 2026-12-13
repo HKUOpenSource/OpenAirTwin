@@ -140,6 +140,7 @@ September 2025 release combines sources and may differ from later official
 files. Retain both attributions and license notices. Install the versions of
 PyArrow and Shapely pinned in `requirements.txt` when upgrading. Hong Kong,
 the CLI and full downloads do not import those libraries at startup.
+All building imports use Shapely during mesh generation.
 
 - Review fetches the GeoParquet trailer and footer per 5° tile. WGS84 bounding
   box statistics select row groups. Adjacent groups share a request, up to
@@ -339,7 +340,9 @@ scene beside the destination, then switches directories and restores the
 previous version if that switch fails. Allow space for both generations.
 `--replace` requires an empty directory or an importer-owned tree with its
 `.openairtwin-geojson.json` inventory and no unrelated files. Regenerate older
-scenes into a fresh directory to get ENU coordinates and the footprint index.
+scenes into a fresh directory to get selection-aligned ground and courtyard
+geometry. Existing scenes stay readable with their original meshes and
+single-ring footprint indexes. Opening a saved scene does not regenerate it.
 After an interrupted process, check for active writers and any sibling backup
 before removing a stale import or download lock.
 
@@ -379,6 +382,14 @@ The entry map uses the generated scene's `coverage.json` and
 - the place search follows the generated scene bounds and optional
   `--country-codes`;
 - the 3D viewer adds a decorative OpenFreeMap basemap under the selected tiles.
+
+New GBA scenes divide the WGS84 selection into rows and columns close to the
+requested tile size. Each tile samples the same local east/north frame as
+the buildings. Shared edges have identical ground vertices. Empty tiles
+inside the selection still have ground unless you pass `--no-ground`.
+An overhanging building keeps its full geometry without extending the
+measurement surface. The camera frames the selected ground whether the
+basemap is visible or hidden. Keep receiver grids within the loaded area.
 
 Use **Basemap** beside the FPS indicator in the 3D toolbar to show or hide
 the map and its attribution. On narrow screens, use the layers icon in the
@@ -439,14 +450,23 @@ scene origin. The scene uses metres with X east, Y north and Z up.
 Ground is flat at Z = 0. Height is independent of horizontal projection.
 Use city-scale extents. Local tangent coordinates are not geodesic distances.
 
-Each valid exterior ring becomes a closed prism. Interior holes are ignored.
-The importer rejects self-intersections and checks triangle orientation and
-area before writing the mesh. Buildings spanning multiple tiles remain intact.
-A shared mesh is loaded once for any selection that intersects it. Each
-building mesh has a companion `.npz` file containing the exact footprints used
-by the DeepMIMO outdoor receiver filter. Preserve these files with the scene.
+Polygon and MultiPolygon interiors stay open. Constrained triangulation
+excludes courtyards from the roof and base. Inner walls face into the
+courtyard. A building spanning multiple tiles stays intact and loads once
+for any intersecting selection. Each mesh has a companion `.npz` index.
+The v2 index groups exterior and interior rings using the same float32
+coordinates as the mesh. DeepMIMO keeps courtyard receivers unless they
+fall on a wall or inside another building. Preserve the indexes with the scene.
 
-The ground grid is limited to 4,000,000 cells across all tiles. Increase
+The importer checks winding and triangle area before writing a mesh.
+For valid source geometry, it can split a projection-induced crossing at
+millimetre precision or separate a point contact between rings by trimming
+up to 2 mm from a courtyard corner. A correction must retain the courtyard
+count, remain valid at mesh precision and change area by at most 0.1%.
+Unrecoverable polygons and footprints below 0.25 m² are skipped.
+**My scenes → Manage → Scene details** shows nonzero repair and skip counts.
+
+The GBA grid supports up to 4,096 tiles and 4,000,000 ground cells. Increase
 `--ground-cell-size-m` or reduce the area if the estimate exceeds this
 limit. Source files are streamed, but selected footprints and mesh buffers
 still consume memory. Use `--max-buildings` for a smaller trial.
@@ -458,8 +478,8 @@ tests from the repository root. The optional CPU test also needs the full
 runtime and LLVM.
 
 ```bash
-./.venv/bin/python -m pytest tests/test_gba_source.py tests/test_geojson_buildings.py tests/test_gba_integration.py tests/test_scene_explorer.py
-CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest tests/test_gba_integration.py -k outdoor_export_cpu
+./.venv/bin/python -m pytest tests/test_gba_source.py tests/test_geojson_buildings.py tests/test_gba_integration.py tests/test_gba_geometry.py tests/test_scene_explorer.py
+CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest tests/test_gba_integration.py tests/test_gba_geometry.py -k "outdoor_export_cpu or occlusion_cpu"
 ```
 
 ## Limitations

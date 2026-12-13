@@ -167,6 +167,7 @@ class _BuildingGroup:
     vertices: list[np.ndarray] = field(default_factory=list)
     faces: list[np.ndarray] = field(default_factory=list)
     vertex_count: int = 0
+    ring_lengths: list[list[int]] = field(default_factory=list)
 
 
 def _report(progress_cb: ProgressCallback | None, progress: float, message: str) -> None:
@@ -177,13 +178,15 @@ def _report(progress_cb: ProgressCallback | None, progress: float, message: str)
 def _clean_ring(raw_points: Iterable[Iterable[object]]) -> list[tuple[float, float]]:
     points: list[tuple[float, float]] = []
     for raw_point in raw_points:
+        if not isinstance(raw_point, (list, tuple)):
+            return []
         try:
             x = float(raw_point[0])
             y = float(raw_point[1])
         except (TypeError, ValueError, IndexError):
-            continue
+            return []
         if not math.isfinite(x) or not math.isfinite(y):
-            continue
+            return []
         if points and abs(points[-1][0] - x) <= 1e-9 and abs(points[-1][1] - y) <= 1e-9:
             continue
         points.append((x, y))
@@ -225,23 +228,6 @@ def _cross(a, b, c):
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
 
-def _simple_ring(points):
-    if len(set(points)) != len(points):
-        return False
-    edges = list(zip(points, points[1:] + points[:1]))
-    for i, (a, b) in enumerate(edges):
-        for j in range(i + 2, len(edges)):
-            if i == 0 and j == len(edges) - 1:
-                continue
-            c, d = edges[j]
-            if (max(a[0], b[0]) < min(c[0], d[0]) or max(c[0], d[0]) < min(a[0], b[0])
-                    or max(a[1], b[1]) < min(c[1], d[1]) or max(c[1], d[1]) < min(a[1], b[1])):
-                continue
-            if _cross(a, b, c) * _cross(a, b, d) <= 0 and _cross(c, d, a) * _cross(c, d, b) <= 0:
-                return False
-    return True
-
-
 def _is_convex(points: list[tuple[float, float]]) -> bool:
     count = len(points)
     if count < 3:
@@ -262,97 +248,132 @@ def _is_convex(points: list[tuple[float, float]]) -> bool:
     return sign != 0
 
 
-def _point_in_triangle(
-    point: tuple[float, float],
-    a: tuple[float, float],
-    b: tuple[float, float],
-    c: tuple[float, float],
-) -> bool:
-    def edge_sign(p1: tuple[float, float], p2: tuple[float, float], p3: tuple[float, float]) -> float:
-        return (p2[0] - p1[0]) * (p3[1] - p1[1]) - (p2[1] - p1[1]) * (p3[0] - p1[0])
-
-    epsilon = 1e-12
-    d1 = edge_sign(a, b, point)
-    d2 = edge_sign(b, c, point)
-    d3 = edge_sign(c, a, point)
-    has_negative = d1 < -epsilon or d2 < -epsilon or d3 < -epsilon
-    has_positive = d1 > epsilon or d2 > epsilon or d3 > epsilon
-    return not (has_negative and has_positive)
-
-
-def triangulate_polygon(points: list[tuple[float, float]]) -> list[tuple[int, int, int]]:
-    """Triangulate a simple polygon and return triangles in polygon-index space.
-
-    Convex polygons use a cheap fan. Concave polygons use ear clipping, which is
-    robust for the small OSM building footprints in the source data.
-    """
-
-    count = len(points)
-    if count < 3:
+def triangulate_polygon(points, holes=()):
+    """Return CCW roof faces indexing the concatenated exterior and interior rings."""
+    if len(points) < 3:
         return []
-    if count == 3:
-        return [(0, 1, 2)]
-    if _is_convex(points):
-        return [(0, index, index + 1) for index in range(1, count - 1)]
+    if not holes and _is_convex(points):
+        ccw = signed_area(points) > 0
+        return [(0, i, i + 1) if ccw else (0, i + 1, i) for i in range(1, len(points) - 1)]
 
-    indices = list(range(count))
-    triangles: list[tuple[int, int, int]] = []
-    guard = 0
-    while len(indices) > 3 and guard < count * count:
-        guard += 1
-        found_ear = False
-        current_count = len(indices)
-        for position in range(current_count):
-            i0 = indices[(position - 1) % current_count]
-            i1 = indices[position]
-            i2 = indices[(position + 1) % current_count]
-            a, b, c = points[i0], points[i1], points[i2]
-            cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
-            if cross <= 1e-12:
-                continue
-            contains_other = False
-            for candidate in indices:
-                if candidate in (i0, i1, i2):
-                    continue
-                if _point_in_triangle(points[candidate], a, b, c):
-                    contains_other = True
-                    break
-            if contains_other:
-                continue
-            triangles.append((i0, i1, i2))
-            del indices[position]
-            found_ear = True
-            break
-        if not found_ear:
-            break
+    import shapely
 
-    if len(indices) == 3:
-        triangles.append((indices[0], indices[1], indices[2]))
+    # Constrained edges preserve concavities and prevent bridges over courtyards.
+    shape = shapely.Polygon(points, holes)
+    vertices = [tuple(p) for ring in (points, *holes) for p in ring]
+    index = {p: i for i, p in enumerate(vertices)}
+    if len(index) != len(vertices):
+        return []  # Touching rings cannot form a manifold extrusion.
+    faces = []
+    triangles = shapely.constrained_delaunay_triangles(shape)
+    for triangle in shapely.get_coordinates(triangles).reshape(-1, 4, 2):
+        a, b, c = (index.get(tuple(p)) for p in triangle[:3])
+        if None in (a, b, c):
+            return []
+        if _cross(vertices[a], vertices[b], vertices[c]) < 0:
+            b, c = c, b
+        faces.append((a, b, c))
+    return faces
+
+
+def _repair_projection(shape, source):
+    """Accept only bounded, topology-checked corrections to valid source data."""
+    import shapely
+
+    if not shapely.Polygon(source[0], source[1:]).is_valid:
+        return []
+    if not shape.is_valid:
+        # GEOS minimum_clearance ignores coincident vertices. A narrow
+        # connector can collapse to repeated coordinates at float32 precision.
+        coords = [xy for r in (shape.exterior, *shape.interiors) for xy in list(r.coords)[:-1]]
+        if len(set(coords)) == len(coords) and shape.minimum_clearance > 0.01:
+            return []
+        # A near-touch can become a crossing in ENU. Split it and discard
+        # only numerical slivers, never a normal-sized part or courtyard.
+        fixed = shapely.make_valid(shape, method="structure", keep_collapsed=False)
+        fixed = shapely.set_precision(fixed, 0.001)
+        parts = [p for p in shapely.get_parts(fixed) if p.area >= 0.01]
+        fixed = shapely.MultiPolygon(parts)
     else:
+        # OGC allows rings to meet at a single point, but extruding that
+        # point creates a non-manifold edge. Trim just the touching corners
+        # of the voids, leaving the exterior and other vertices untouched.
+        outline = shape.exterior
+        holes = []
+        for ring in shape.interiors:
+            hole = shapely.Polygon(ring)
+            contact = outline.intersection(ring)
+            if not contact.is_empty:
+                hole = hole.difference(contact.buffer(0.002, quad_segs=1))
+            if hole.geom_type != "Polygon" or hole.is_empty or hole.interiors:
+                return []
+            holes.append(hole.exterior)
+            outline = shapely.union(outline, ring)
+        fixed = shapely.Polygon(shape.exterior, holes)
+
+    fixed = shapely.transform(fixed, lambda xy: xy.astype(np.float32).astype(np.float64))
+    parts = list(shapely.get_parts(fixed))
+    if (not fixed.is_valid or fixed.is_empty
+            or any(p.geom_type != "Polygon" or p.area < 0.25 for p in parts)
+            or sum(len(p.interiors) for p in parts) != len(source) - 1
+            or not math.isclose(fixed.area, shape.area, rel_tol=0.001)):
         return []
-    return triangles
+    return [[_clean_ring(r.coords) for r in (p.exterior, *p.interiors)] for p in parts]
 
 
-def _extrude_polygon(
-    ring: list[tuple[float, float]],
-    height: float,
-    triangles: list[tuple[int, int, int]],
-) -> tuple[np.ndarray, np.ndarray]:
-    count = len(ring)
-    bottom = np.asarray([(x, y, 0.0) for x, y in ring], dtype=np.float32)
-    top = np.asarray([(x, y, height) for x, y in ring], dtype=np.float32)
-    vertices = np.concatenate((bottom, top), axis=0)
+def _project_parts(source, frame):
+    """Prepare all rings in exactly the coordinates used by the mesh and index."""
+    import shapely
 
-    faces: list[tuple[int, int, int]] = []
-    for index in range(count):
-        following = (index + 1) % count
-        faces.append((index, following, count + following))
-        faces.append((index, count + following, count + index))
+    rings = []
+    for ring in source:
+        local = [frame.project(*web_mercator_to_wgs84(x, y)) for x, y in ring]
+        cleaned = _clean_ring(np.asarray(local, dtype=np.float32).tolist())
+        if len(cleaned) < 3:
+            return [], False
+        rings.append(cleaned)
+    shape = shapely.Polygon(rings[0], rings[1:])
+    if shape.area < 0.25:
+        return [], False
+    if shape.is_valid and (not shape.interiors or shape.boundary.is_simple):
+        return [rings], False
+    return _repair_projection(shape, source), True
+
+
+def _extrude_polygon(rings, height):
+    # With the solid always on the left, the same wall winding points out
+    # from an exterior and into the open space of each courtyard.
+    area = 0.0
+    walls = []
+    points = []
+    for i, ring in enumerate(rings):
+        signed = signed_area(ring)
+        if len(ring) < 3 or not signed:
+            return None
+        if (i == 0 and signed < 0) or (i > 0 and signed > 0):
+            ring.reverse()
+        area += abs(signed) if i == 0 else -abs(signed)
+        start = len(points)
+        points.extend(ring)
+        walls.extend((j, j + 1 if j + 1 < len(points) else start) for j in range(start, len(points)))
+
+    triangles = triangulate_polygon(rings[0], rings[1:])
+    areas = [_cross(points[a], points[b], points[c]) / 2 for a, b, c in triangles]
+    count = len(points)
+    if (len(triangles) != count + 2 * (len(rings) - 1) - 2 or min(areas) <= 0
+            or not math.isclose(math.fsum(areas), area, rel_tol=1e-6, abs_tol=1e-6)):
+        return None
+
+    vertices = np.empty((2 * count, 3), dtype=np.float32)
+    vertices[:count, :2] = vertices[count:, :2] = points
+    vertices[:count, 2] = 0
+    vertices[count:, 2] = height
+    faces = []
+    for a, b in walls:
+        faces.extend(((a, b, count + b), (a, count + b, count + a)))
     for a, b, c in triangles:
-        faces.append((c, b, a))
-        faces.append((count + a, count + b, count + c))
-    faces_array = np.asarray(faces, dtype=np.uint32)
-    return vertices, faces_array
+        faces.extend(((c, b, a), (count + a, count + b, count + c)))
+    return vertices, np.asarray(faces, dtype=np.uint32)
 
 
 def _polygon_rings(geometry: dict | None) -> list[list[list[object]]]:
@@ -530,6 +551,11 @@ def import_geojson_buildings(
 
 
 def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResult:
+    try:
+        from shapely.errors import GEOSException
+    except ImportError as exc:
+        raise ValueError("Install Shapely from requirements.txt before importing buildings.") from exc
+
     ensure_scene_layout(scene_root)
     common_root = ET.parse(scene_root / COMMON_SCENE_RELATIVE_PATH).getroot()
 
@@ -545,6 +571,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
     groups = {}
     building_count = 0
     skipped_count = 0
+    repaired_count = 0
 
     features = records(input_path, geojson=True)
     for feature_index, (_, feature) in enumerate(features, start=1):
@@ -556,50 +583,33 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         properties = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
         height = _feature_height(properties)
         for polygon in _polygon_rings(feature.get("geometry")):
-            if not polygon:
+            if not polygon or not all(isinstance(r, list) for r in polygon):
                 skipped_count += 1
                 continue
-            outer = polygon[0] if isinstance(polygon, list) else None
-            if not isinstance(outer, list):
+            source = [_clean_ring(r) for r in polygon]
+            if any(len(r) < 3 for r in source):
                 skipped_count += 1
                 continue
-            mercator_ring: list[tuple[float, float]] = []
-            for point in outer:
-                if not isinstance(point, (list, tuple)) or len(point) < 2:
+            try:
+                parts, repaired = _project_parts(source, frame)
+                if not parts:
+                    skipped_count += 1
                     continue
-                try:
-                    mercator_ring.append((float(point[0]), float(point[1])))
-                except (TypeError, ValueError):
+                if grid:
+                    cells = grid.cells(source)
+                else:
+                    cells = tuple(sorted({
+                        cell for rings in parts
+                        for cell in intersecting_cells(rings[0], tile_size, rings[1:])
+                    }))
+                if not cells:
+                    # A bounding-box hit can fall wholly inside a courtyard.
                     continue
-            cleaned = _clean_ring(mercator_ring)
-            if len(cleaned) < 3:
+                solids = [_extrude_polygon(rings, height) for rings in parts]
+            except GEOSException:
                 skipped_count += 1
                 continue
-            local_ring = [
-                frame.project(*web_mercator_to_wgs84(x, y))
-                for x, y in cleaned
-            ]
-            # Check the exact float32 footprint used by both the PLY and the index.
-            local_ring = _clean_ring(np.asarray(local_ring, dtype=np.float32).tolist())
-            if len(local_ring) < 3:
-                skipped_count += 1
-                continue
-            area = signed_area(local_ring)
-            if abs(area) < 0.25:
-                skipped_count += 1
-                continue
-            if area < 0:
-                local_ring.reverse()
-
-            triangles = triangulate_polygon(local_ring) if _simple_ring(local_ring) else []
-            areas = [_cross(local_ring[a], local_ring[b], local_ring[c]) / 2 for a, b, c in triangles]
-            if (len(triangles) != len(local_ring) - 2 or min(areas) <= 0
-                    or not math.isclose(sum(areas), abs(area), rel_tol=1e-6, abs_tol=1e-6)):
-                skipped_count += 1
-                continue
-
-            cells = grid.cells([cleaned]) if grid else intersecting_cells(local_ring, tile_size)
-            if not cells:
+            if any(solid is None for solid in solids):
                 skipped_count += 1
                 continue
             if cells not in groups:
@@ -608,13 +618,15 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 groups[cells] = _BuildingGroup(cells)
                 tiles[cells[0]].groups.append(groups[cells])
             group = groups[cells]
-            vertices, faces = _extrude_polygon(local_ring, height, triangles)
-            group.faces.append(faces + np.uint32(group.vertex_count))
-            group.vertices.append(vertices)
-            group.vertex_count += len(vertices)
+            for rings, (vertices, faces) in zip(parts, solids):
+                group.faces.append(faces + np.uint32(group.vertex_count))
+                group.vertices.append(vertices)
+                group.ring_lengths.append([len(r) for r in rings])
+                group.vertex_count += len(vertices)
             for cell in cells:
                 tiles[cell].building_count += 1
             building_count += 1
+            repaired_count += int(repaired)
 
     if not tiles:
         raise ValueError("The GeoJSON did not contain any usable building polygons")
@@ -659,7 +671,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
             vertices = np.concatenate(group.vertices, axis=0)
             faces = np.concatenate(group.faces, axis=0)
             _write_ply(scene_root / path, vertices, faces)
-            write_footprints(scene_root / path, group.vertices)
+            write_footprints(scene_root / path, group.vertices, group.ring_lengths)
             vertex_count += len(vertices)
             triangle_count += len(faces)
             mesh_records.append({
@@ -740,10 +752,11 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
         "tile_count": len(coverage_tiles),
         "building_count": building_count,
         "skipped_feature_count": skipped_count,
+        "repaired_feature_count": repaired_count,
         "origin_world_mercator": [origin_x, origin_y],
         "origin_wgs84": [float(options.center_lon), float(options.center_lat)],
         "coordinate_system": "WGS84_ENU",
-        "building_index": "footprint_npz_v1",
+        "building_index": "footprint_npz_v2",
         "shared_buildings": shared_buildings,
         "provider": "globalbuildingatlas" if options.gba else "geojson",
         "capabilities": {"incremental_download": False, "basemap_underlay": True},
