@@ -1,13 +1,18 @@
 import {expect, test} from "@playwright/test";
 
-async function openExplorer(page, {offline = false, jobError} = {}) {
+async function openExplorer(page, {offline = false, reuse = false, jobError} = {}) {
   const calls = [];
   const state = {
     version: "local",
     active: "home",
     scenes: [
       {key: "home", label: "Hong Kong", provider: "open3dhk"},
-      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, repaired: 5, skipped: 2, tiles: 4, generation: "v1", can_rename: true, bounds: [2.34, 48.85, 2.36, 48.87], source_tiles: ["e000_n50_e005_n45"], odbl: true, removal: "delete", size_bytes: 1048576},
+      {key: "paris", label: "Paris · GlobalBuildingAtlas", provider: "globalbuildingatlas", center: [2.35, 48.86], buildings: 1000, repaired: 5, skipped: 2,
+        lod1_quality: {
+          refined: true, adjusted: 42, squared: 32, vertices_removed: 17, merged: 1, duplicates: 0,
+          max_shift_m: 0.082, max_area_fraction: 0.0031, overlaps: 15, contained: 3,
+          shared_walls: 10, solids: 1001, courtyards: 3, low: 0, clamped: 3, fallback: 1, thin_roofs: 100,
+        }, tiles: 4, generation: "v1", can_rename: true, bounds: [2.34, 48.85, 2.36, 48.87], source_tiles: ["e000_n50_e005_n45"], odbl: true, removal: "delete", size_bytes: 1048576},
       {key: "import", label: "Futian", provider: "globalbuildingatlas", buildings: 28521, tiles: 36, generation: "v2", can_rename: true, removal: "hide", size_bytes: 100000000},
     ],
     job: null,
@@ -54,15 +59,15 @@ async function openExplorer(page, {offline = false, jobError} = {}) {
       return route.fulfill({json: {...state, token: null}});
     }
     if (action === "estimate") {
-      const {access} = request.postDataJSON();
+      const {access, refine} = request.postDataJSON();
       if (offline && access === "on_demand") {
         return route.fulfill({status: 400, json: {error: "On-demand ranges are unavailable. Try later or choose Full download."}});
       }
       return route.fulfill({json: {
-        access, index_bytes: access === "on_demand" ? 262144 : 0,
+        access, refine, index_bytes: access === "on_demand" && !reuse ? 262144 : 0,
         token: "estimate", key: "city", ready: false, bounds: [2.34, 48.85, 2.36, 48.87],
-        tiles: ["e000_n50_e005_n45"], bytes: 1048576,
-        ...(access === "on_demand" ? {cached: 0, files: 1} : {cached: 1, files: 3}),
+        tiles: ["e000_n50_e005_n45"], bytes: reuse ? 0 : 1048576,
+        ...(access === "on_demand" ? {cached: reuse ? 1 : 0, files: 1} : {cached: 1, files: 3}),
         unknown: 0, enough: true, free: 8 * 1024 ** 3,
       }});
     }
@@ -99,7 +104,7 @@ test("global search, explicit review, resume and cancellation preserve the HK ma
   await page.getByRole("button", {name: "Review area"}).click();
   await expect(page.getByText("1.0 MiB to download")).toBeVisible();
   expect(calls).toEqual([["estimate", {
-    lat: 48.86, lon: 2.35, radius_m: 1000, label: "Paris", access: "on_demand",
+    lat: 48.86, lon: 2.35, radius_m: 1000, label: "Paris", access: "on_demand", refine: true,
   }]]);
   await expect(page.getByText("256.0 KiB")).toBeVisible();
   await expect(page.getByRole("link", {name: /Taylor Geospatial/})).toBeVisible();
@@ -124,16 +129,30 @@ test("an unavailable range needs a manual switch, a new review and confirmation"
   await expect(page.getByText("On-demand ranges are unavailable. Try later or choose Full download.")).toBeVisible();
   await page.getByRole("radio", {name: "Full download"}).click();
   await page.getByText("Include ODbL footprints").click();
+  await page.getByText("Refine footprints").click();
   expect(calls).toHaveLength(1);
   await review.click();
   await expect(page.getByText("1 of 3")).toBeVisible();
+  await expect(page.getByText("Original", {exact:true})).toBeVisible();
   await expect(page.getByRole("link", {name: /ODbL/})).toHaveCount(0);
   expect(calls[1]).toEqual(["estimate", {
-    lat: 48.86, lon: 2.35, radius_m: 1000, label: "", access: "full", include_odbl: false,
+    lat: 48.86, lon: 2.35, radius_m: 1000, label: "", access: "full", include_odbl: false, refine: false,
   }]);
   await page.getByRole("button", {name: "Download and prepare"}).click();
   await expect(page.getByRole("progressbar")).toBeVisible();
   expect(calls.slice(2)).toEqual([["prepare", {token: "estimate"}]]);
+});
+
+test("local refinement skips index downloads and still asks for confirmation", async ({page}) => {
+  const calls = await openExplorer(page, {reuse: true});
+  await page.getByLabel("Latitude", {exact: true}).fill("48.86");
+  await page.getByLabel("Longitude", {exact: true}).fill("2.35");
+  await page.getByRole("button", {name: "Review area"}).click();
+  await expect(page.getByText("Refined", {exact:true})).toBeVisible();
+  await expect(page.getByText("No download needed")).toBeVisible();
+  await expect(page.getByText("Index received")).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Prepare from cache"})).toBeVisible();
+  expect(calls.map(([action]) => action)).toEqual(["estimate"]);
 });
 
 test("rectangle uses ordered WGS84 corners and edits invalidate an estimate", async ({page}) => {
@@ -260,6 +279,11 @@ test("library search, sorting, details and rename preserve the active scene", as
   await page.getByRole("button", {name:"Manage Paris"}).click();
   await page.getByText("Scene details", {exact:true}).click();
   await expect(page.getByText("Repaired footprints")).toBeVisible();
+  await expect(page.getByText("Retained overlaps")).toBeVisible();
+  await expect(page.getByText("Max. boundary shift")).toBeHidden();
+  await page.getByText("View metrics").click();
+  await expect(page.getByText("8.2 cm")).toBeVisible();
+  await expect(page.getByText("0.31%")).toBeVisible();
   await expect(page.getByText("Skipped footprints")).toBeVisible();
   await expect(page.getByText("48.86000, 2.35000")).toBeVisible();
   await expect(page.getByText("48.85000, 2.34000")).toBeVisible();

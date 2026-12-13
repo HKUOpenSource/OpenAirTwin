@@ -82,6 +82,7 @@ class GeoJsonBuildOptions:
     place_label: str | None = None
     gba: dict | None = None
     select_all_tiles: bool = False
+    refine: bool = True
 
     @property
     def resolved_tile_prefix(self) -> str:
@@ -100,6 +101,8 @@ class GeoJsonBuildOptions:
         return prefix
 
     def validated(self) -> "GeoJsonBuildOptions":
+        if not isinstance(self.refine, bool):
+            raise ValueError("refine must be a boolean")
         tile_size = float(self.tile_size_m)
         if not math.isfinite(tile_size) or tile_size < 100.0 or tile_size > 50000.0:
             raise ValueError("tile_size_m must be between 100 and 50000 metres")
@@ -248,13 +251,29 @@ def _is_convex(points: list[tuple[float, float]]) -> bool:
     return sign != 0
 
 
-def triangulate_polygon(points, holes=()):
+def _triangle_score(points, triangles):
+    # Maximise the minimum angle only after reducing the number below 5°.
+    scores = []
+    for i, j, k in triangles:
+        a, b, c = points[i], points[j], points[k]
+        _, second, longest = sorted((math.dist(a, b), math.dist(b, c), math.dist(c, a)))
+        scores.append(abs(_cross(a, b, c)) / (second * longest) if second else 0)
+    return -sum(s < math.sin(math.radians(5)) for s in scores), min(scores, default=0)
+
+
+def triangulate_polygon(points, holes=(), *, refine=False):
     """Return CCW roof faces indexing the concatenated exterior and interior rings."""
     if len(points) < 3:
         return []
+    fan = None
     if not holes and _is_convex(points):
         ccw = signed_area(points) > 0
-        return [(0, i, i + 1) if ccw else (0, i + 1, i) for i in range(1, len(points) - 1)]
+        fan = [(0, i, i + 1) if ccw else (0, i + 1, i) for i in range(1, len(points) - 1)]
+        if not refine or len(points) == 3:
+            return fan
+        score = _triangle_score(points, fan)
+        if score[0] == 0:
+            return fan
 
     import shapely
 
@@ -265,14 +284,21 @@ def triangulate_polygon(points, holes=()):
     if len(index) != len(vertices):
         return []  # Touching rings cannot form a manifold extrusion.
     faces = []
-    triangles = shapely.constrained_delaunay_triangles(shape)
+    try:
+        triangles = shapely.constrained_delaunay_triangles(shape)
+    except shapely.errors.GEOSException:
+        if fan:
+            return fan
+        raise
     for triangle in shapely.get_coordinates(triangles).reshape(-1, 4, 2):
         a, b, c = (index.get(tuple(p)) for p in triangle[:3])
         if None in (a, b, c):
-            return []
+            return fan or []
         if _cross(vertices[a], vertices[b], vertices[c]) < 0:
             b, c = c, b
         faces.append((a, b, c))
+    if fan and (len(faces) != len(fan) or _triangle_score(points, faces) <= score):
+        return fan
     return faces
 
 
@@ -340,7 +366,7 @@ def _project_parts(source, frame):
     return _repair_projection(shape, source), True
 
 
-def _extrude_polygon(rings, height):
+def _extrude_polygon(rings, height, *, refine=False):
     # With the solid always on the left, the same wall winding points out
     # from an exterior and into the open space of each courtyard.
     area = 0.0
@@ -357,7 +383,7 @@ def _extrude_polygon(rings, height):
         points.extend(ring)
         walls.extend((j, j + 1 if j + 1 < len(points) else start) for j in range(start, len(points)))
 
-    triangles = triangulate_polygon(rings[0], rings[1:])
+    triangles = triangulate_polygon(rings[0], rings[1:], refine=refine)
     areas = [_cross(points[a], points[b], points[c]) / 2 for a, b, c in triangles]
     count = len(points)
     if (len(triangles) != count + 2 * (len(rings) - 1) - 2 or min(areas) <= 0
@@ -573,16 +599,58 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
     skipped_count = 0
     repaired_count = 0
 
+    quality = None
+    if options.gba:
+        from backend.scene.lod1_quality import AtlasQuality
+        quality = AtlasQuality(options.refine)
+
+    def store(cells, solids, lengths, repaired):
+        nonlocal building_count, repaired_count
+        if cells not in groups:
+            for cell in cells:
+                tiles.setdefault(cell, _TileAccumulator(*cell))
+            groups[cells] = _BuildingGroup(cells)
+            tiles[cells[0]].groups.append(groups[cells])
+        group = groups[cells]
+        for ring_lengths, (vertices, faces) in zip(lengths, solids, strict=True):
+            group.faces.append(faces + np.uint32(group.vertex_count))
+            group.vertices.append(vertices)
+            group.ring_lengths.append(ring_lengths)
+            group.vertex_count += len(vertices)
+        for cell in cells:
+            tiles[cell].building_count += 1
+        building_count += 1
+        repaired_count += int(repaired)
+
+    def rebuild(item, candidate):
+        # Never change which tile selections load a building. Round-trip the
+        # proposed mesh back to the grid's source CRS before accepting it.
+        rings = [list(r.coords)[:-1] for r in (candidate.exterior, *candidate.interiors)]
+        if grid:
+            source_rings = [[wgs84_to_web_mercator(*frame.unproject(x, y)) for x, y in r] for r in rings]
+            cells = grid.cells(source_rings)
+        else:
+            cells = tuple(sorted(intersecting_cells(rings[0], tile_size, rings[1:])))
+        if cells != item.cells:
+            return False
+        solid = _extrude_polygon(rings, item.height, refine=True)
+        if solid is None:
+            return False
+        item.shape = candidate
+        item.solids = [solid]
+        item.lengths = [[len(r) for r in rings]]
+        return True
+
     features = records(input_path, geojson=True)
     for feature_index, (_, feature) in enumerate(features, start=1):
         # Drain the collection even with a limit to validate its type, CRS and end.
         if options.max_features is not None and feature_index > options.max_features:
             continue
-        if feature_index == 1 or feature_index % 5000 == 0:
+        if feature_index == 1 or feature_index % 1000 == 0:
             _report(progress_cb, 0.03, f"Extruding building {feature_index:,}")
         properties = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
         height = _feature_height(properties)
-        for polygon in _polygon_rings(feature.get("geometry")):
+        for polygon_index, polygon in enumerate(_polygon_rings(feature.get("geometry")), start=1):
             if not polygon or not all(isinstance(r, list) for r in polygon):
                 skipped_count += 1
                 continue
@@ -605,28 +673,28 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
                 if not cells:
                     # A bounding-box hit can fall wholly inside a courtyard.
                     continue
-                solids = [_extrude_polygon(rings, height) for rings in parts]
+                solids = [_extrude_polygon(rings, height, refine=bool(quality and options.refine))
+                          for rings in parts]
             except GEOSException:
                 skipped_count += 1
                 continue
             if any(solid is None for solid in solids):
                 skipped_count += 1
                 continue
-            if cells not in groups:
-                for cell in cells:
-                    tiles.setdefault(cell, _TileAccumulator(*cell))
-                groups[cells] = _BuildingGroup(cells)
-                tiles[cells[0]].groups.append(groups[cells])
-            group = groups[cells]
-            for rings, (vertices, faces) in zip(parts, solids):
-                group.faces.append(faces + np.uint32(group.vertex_count))
-                group.vertices.append(vertices)
-                group.ring_lengths.append([len(r) for r in rings])
-                group.vertex_count += len(vertices)
-            for cell in cells:
-                tiles[cell].building_count += 1
-            building_count += 1
-            repaired_count += int(repaired)
+            if quality:
+                quality.add((feature_index, polygon_index), cells, parts, solids, height,
+                            properties.get("height"), repaired)
+            else:
+                store(cells, solids, [[len(r) for r in rings] for rings in parts], repaired)
+
+    if quality:
+        def checking(i, total):
+            message = "Checking neighbouring buildings" if i < total else "Validating building solids"
+            _report(progress_cb, 0.30 + 0.35 * i / (2 * total), message)
+
+        for item in quality.finish(rebuild, checking):
+            store(item.cells, item.solids, item.lengths, item.repaired)
+        quality.buildings.clear()
 
     if not tiles:
         raise ValueError("The GeoJSON did not contain any usable building polygons")
@@ -779,7 +847,12 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
     if options.gba:
         source = ("GlobalBuildingAtlas via Taylor Geospatial / Source Cooperative"
                   if options.gba.get("access") == "on_demand" else "GlobalBuildingAtlas official dataset")
-        metadata.update(source=source, source_geojson=str(input_path), gba=options.gba)
+        metadata.update(source=source, source_geojson=str(input_path), gba=options.gba,
+                        lod1_quality=quality.summary)
+        _write_json(scene_root / "lod1_quality.json", dict(
+            generation_id=generation_id, summary=quality.summary, changes=quality.changes,
+            overlap_examples=quality.examples, height_examples=quality.height_examples,
+        ))
     _write_json(scene_root / "scene_metadata.json", metadata)
 
     _report(progress_cb, 1.0, "Scene generation complete")

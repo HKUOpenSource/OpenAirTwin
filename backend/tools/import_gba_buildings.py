@@ -129,6 +129,7 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_GROUND_CELL_SIZE_M,
         help="Ground mesh cell size in metres (default: %(default)s)",
     )
+    output.add_argument("--no-refine", action="store_true", help="Keep source footprints and run quality checks only")
     output.add_argument("--no-ground", action="store_true", help="Do not write ground meshes")
     output.add_argument("--replace", action="store_true", help="Replace an existing importer-generated scene")
     return parser.parse_args()
@@ -157,7 +158,7 @@ def _run(args: argparse.Namespace) -> None:
         build_options = dict(
             scene_root=args.scene_root, tile_size_m=args.tile_size_m,
             center_lon=center_lon, center_lat=center_lat, replace=args.replace,
-            include_ground=not args.no_ground, ground_cell_size_m=args.ground_cell_size_m,
+            refine=not args.no_refine, include_ground=not args.no_ground, ground_cell_size_m=args.ground_cell_size_m,
             max_features=args.max_buildings, tile_prefix="gba", country_codes=args.country_codes,
         )
         # Validate grid settings and bounds before acquiring multi-GB tiles.

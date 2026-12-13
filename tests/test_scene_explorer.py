@@ -46,7 +46,7 @@ def library(tmp_path, monkeypatch):
     dict(bbox=[179, -1, -179, 1]), dict(bbox=[-179, 0, 179, 0.1]),
     dict(bbox=[1, 1, 1.5, 1.1]), dict(bbox=[1, 1, 1.01, 1.01], radius_m=50),
     dict(AREA, radius_m=10001), dict(AREA, lon=179.999), dict(AREA, lat=88),
-    dict(AREA, lat=False), dict(AREA, lat=float("nan")), dict(AREA, include_odbl="true"),
+    dict(AREA, lat=False), dict(AREA, lat=float("nan")), dict(AREA, include_odbl="true"), dict(AREA, refine=1),
 ])
 def test_reject_unsupported_area_before_index(library, payload, monkeypatch):
     monkeypatch.setattr(explorer, "load_tile_index", lambda _: pytest.fail("unexpected index request"))
@@ -79,6 +79,27 @@ def test_default_selection_and_persistent_reuse(library):
     assert reopened.estimate(dict(AREA, include_odbl=False))["key"] != key
     assert reopened.describe()["job"] is None
     assert not library.home.exists()
+
+
+def test_refined_scene_and_original_can_coexist(library):
+    import hashlib
+
+    key = prepared(library)
+    refined = library.estimate(AREA)
+    original = library.estimate(dict(AREA, refine=False))
+    legacy = json.dumps([original["bounds"], AREA["lon"], AREA["lat"], True, 1]).encode()
+    assert original["key"] == "gba-" + hashlib.sha256(legacy).hexdigest()[:24]
+    assert original["key"] != key and not original["ready"] and not original["refine"]
+    assert refined["ready"] and refined["refine"]
+    library.prepare(original["token"])
+    library.worker.join(10)
+    assert library.estimate(dict(AREA, refine=False))["ready"]
+    scenes = {scene["key"]: scene for scene in library.describe()["scenes"]}
+    assert scenes["home"]["lod1_quality"] is None
+    for scene_id, expected in [(key, True), (original["key"], False)]:
+        quality = scenes[scene_id]["lod1_quality"]
+        assert quality["refined"] is expected and quality["solids"] == 2
+        assert "changes" not in quality
 
 
 def test_legacy_full_and_on_demand_have_distinct_identities(library, monkeypatch):

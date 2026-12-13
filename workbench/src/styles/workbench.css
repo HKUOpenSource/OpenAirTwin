@@ -1563,6 +1563,15 @@
     display: grid;
     gap: 6px;
   }
+  .oat-world-quality summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--color-text-primary);
+  }
+  .oat-world-quality[open] summary {
+    margin-bottom: 12px;
+  }
   .oat-world-facts {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

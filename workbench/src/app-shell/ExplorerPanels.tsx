@@ -26,7 +26,12 @@ function sceneDetails(scene: Scene) {
   if (scene.provider === "open3dhk") return "Open3D HK · LoD3";
   const buildings = scene.buildings?.toLocaleString();
   const tiles = String(scene.tiles) + (scene.tiles === 1 ? " tile" : " tiles");
-  return [buildings && buildings + " buildings", scene.tiles && tiles]
+  const mode = scene.lod1_quality
+    ? scene.lod1_quality.refined
+      ? "Refined"
+      : "Original"
+    : null;
+  return [mode, buildings && buildings + " buildings", scene.tiles && tiles]
     .filter(Boolean)
     .join(" · ");
 }
@@ -411,7 +416,13 @@ export function ReviewSummary({
       <Corners bounds={review.bounds} />
       <Divider />
       {review.ready ? (
-        <Banner status="success" title="Already in My scenes" />
+        <Banner
+          status="success"
+          title="Already in My scenes"
+          description={
+            review.refine ? "Refined footprints" : "Original footprints"
+          }
+        />
       ) : (
         <>
           <h3>
@@ -426,7 +437,9 @@ export function ReviewSummary({
             <dd>
               {review.access === "on_demand" ? "On demand" : "Full download"}
             </dd>
-            {review.access === "on_demand" ? (
+            <dt>Footprints</dt>
+            <dd>{review.refine ? "Refined" : "Original"}</dd>
+            {review.access === "on_demand" && !review.cached ? (
               <>
                 <dt>Index received</dt>
                 <dd>{displaySize(review.index_bytes)}</dd>

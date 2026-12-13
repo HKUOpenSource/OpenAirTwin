@@ -268,6 +268,68 @@ function RenameScene({
   );
 }
 
+function GeometryReport({
+  quality: q,
+}: {
+  quality: NonNullable<Scene["lod1_quality"]>;
+}) {
+  return (
+    <>
+      <Divider />
+      <h3>Geometry quality</h3>
+      <dl className="oat-world-facts">
+        <dt>Footprints</dt>
+        <dd>{q.refined ? "Refined" : "Original"}</dd>
+        <dt>Verified solids</dt>
+        <dd>{q.solids.toLocaleString()}</dd>
+        <dt>Retained overlaps</dt>
+        <dd>{q.overlaps.toLocaleString()}</dd>
+      </dl>
+      <details className="oat-world-quality">
+        <summary>View metrics</summary>
+        <dl className="oat-world-facts">
+          {q.refined ? (
+            <>
+              <dt>Adjusted footprints</dt>
+              <dd>{q.adjusted.toLocaleString()}</dd>
+              <dt>Right-angle fits</dt>
+              <dd>{q.squared.toLocaleString()}</dd>
+              <dt>Vertices removed</dt>
+              <dd>{q.vertices_removed.toLocaleString()}</dd>
+              <dt>Duplicates removed</dt>
+              <dd>{q.duplicates.toLocaleString()}</dd>
+              <dt>Pairs merged</dt>
+              <dd>{q.merged.toLocaleString()}</dd>
+              {q.adjusted > 0 ? (
+                <>
+                  <dt>Max. boundary shift</dt>
+                  <dd>{(q.max_shift_m * 100).toFixed(1)} cm</dd>
+                  <dt>Max. area difference</dt>
+                  <dd>{(q.max_area_fraction * 100).toFixed(2)}%</dd>
+                </>
+              ) : null}
+            </>
+          ) : null}
+          <dt>Contained pairs</dt>
+          <dd>{q.contained.toLocaleString()}</dd>
+          <dt>Shared walls</dt>
+          <dd>{q.shared_walls.toLocaleString()}</dd>
+          <dt>Courtyards</dt>
+          <dd>{q.courtyards.toLocaleString()}</dd>
+          <dt>Thin roof triangles</dt>
+          <dd>{q.thin_roofs.toLocaleString()}</dd>
+          <dt>Heights under 1 m</dt>
+          <dd>{q.low.toLocaleString()}</dd>
+          <dt>Default heights</dt>
+          <dd>{q.fallback.toLocaleString()}</dd>
+          <dt>Clamped heights</dt>
+          <dd>{q.clamped.toLocaleString()}</dd>
+        </dl>
+      </details>
+    </>
+  );
+}
+
 function SceneInfo({
   scene,
   active,
@@ -346,6 +408,9 @@ function SceneInfo({
           </>
         ) : null}
       </dl>
+      {scene.lod1_quality ? (
+        <GeometryReport quality={scene.lod1_quality} />
+      ) : null}
       {scene.center ? (
         <>
           <Divider />

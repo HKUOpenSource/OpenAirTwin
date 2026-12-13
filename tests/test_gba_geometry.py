@@ -203,3 +203,59 @@ def test_missing_ring_groups_never_turn_a_courtyard_into_a_solid(tmp_path):
     np.savez(index, **arrays)
     with pytest.raises(ValueError, match="footprint index"):
         receivers(root, result.default_tile_ids, [(0, 0)])
+
+
+def test_refinement_cannot_change_tile_membership_at_high_latitude(tmp_path):
+    x, y = wgs84_to_web_mercator(15, 70)
+    # The short tip crosses the centre tile line. Removing it would move the
+    # whole solid to the eastern tile even though the displacement is tiny.
+    outline = [(x+0.03, y-20), (x+40, y-20), (x+40, y+20), (x+0.03, y+20),
+               (x-0.03, y), (x+0.03, y-20)]
+    root = tmp_path / "across"
+    build(root, [polygon(outline)], selection=GbaSelection.from_bbox(14.98, 69.997, 15.02, 70.003))
+    assert load_scene_metadata(root)["lod1_quality"]["adjusted"] == 0
+    assert [t["building_count"] for t in load_scene_coverage(root)["tiles"]] == [1, 1]
+    single = tmp_path / "single"
+    build(single, [polygon(outline)], selection=GbaSelection.from_bbox(14.99, 69.997, 15.01, 70.003))
+    assert load_scene_metadata(single)["lod1_quality"]["adjusted"] == 1
+
+
+def test_refinement_preserves_outdoor_los_and_facade_reflection_cpu(tmp_path):
+    import os
+    import time
+
+    if os.environ.get("OAT_RUN_REAL_RUNTIME_TESTS") != "1":
+        pytest.skip("requires full runtime and LLVM")
+    import sionna.rt  # Initialize Dr.Jit before the scene loader thread.
+    from backend.rt.runtime import RTRuntime
+    from backend.rt.solve_link import solve_link
+    from backend.scene.tile_scene_xml import TileSceneXmlBuilder
+
+    outline = [(0, -20), (12, -20), (12.04, 20), (0, 20), (0, -20)]
+    lengths = []
+    for refine in (False, True):
+        root = tmp_path / str(refine)
+        result = build(root, [polygon(outline)], refine=refine,
+                       selection=GbaSelection.from_center_radius_m(0, 0, 60))
+        assert load_scene_metadata(root)["lod1_quality"]["adjusted"] == int(refine)
+        ids = result.default_tile_ids
+        assert receivers(root, ids, [(-6, -7), (-6, 7), (4, 0), (20, 0)]) == [True, True, False, True]
+        runtime = RTRuntime(3.5e9, TileSceneXmlBuilder(root, tmp_path / f"xml-{refine}"))
+        runtime.request_scene_selection(list(ids))
+        deadline = time.monotonic() + 30
+        while runtime.status_dict()["status"] == "loading" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert runtime.status_dict()["status"] == "ready"
+        solver = dict(max_depth=1, samples_per_src=2048, max_num_paths_per_src=16,
+                      specular_reflection=True, refraction=False)
+        for rx, los in [([20, 0, 4], 0), ([-6, 7, 4], 1)]:
+            response = solve_link(runtime, {"tx": {"position": [-6, -7, 4]},
+                                            "rx": {"position": rx}, "solver": solver})
+            assert response["summary"]["los_paths"] == los
+            if los:
+                wall = [p for p in response["paths"] if p["type"] == "SPECULAR"
+                        and abs(p["polyline"][1][0]) < 0.15 and p["polyline"][1][2] > 3]
+                assert len(wall) == 1
+                lengths.append(wall[0]["path_length_m"])
+    assert lengths[0] == pytest.approx(np.hypot(12, 14), abs=0.01)
+    assert lengths[1] == pytest.approx(lengths[0], abs=0.05)

@@ -118,6 +118,8 @@ def test_review_reads_only_indexes_then_prepares_selected_rows_and_reuses_scene(
     assert load_scene_manifest(scene).meshes
     meta = load_scene_metadata(scene)
     assert meta["building_count"] == 2 and meta["origin_wgs84"] == [0.02, 0.02]
+    assert review["refine"] and meta["lod1_quality"]["refined"]
+    assert meta["lod1_quality"]["fallback"] == 1
     gba = meta["gba"]
     assert gba["source_counts"] == {"3dglobfp": 2} and gba["height_count"] == 1
     assert gba["access"] == "on_demand" and gba["odbl_polygons_included"]
@@ -268,3 +270,35 @@ def test_offline_review_does_not_suggest_larger_download(client):
     with pytest.raises(ValueError, match="Check your connection") as error:
         library.estimate(AREA)
     assert "Full download" not in str(error.value) and not library.plans
+
+
+def test_switching_refinement_uses_verified_local_selection(client):
+    library, remote = client
+    original = library.estimate(dict(AREA, refine=False))
+    assert finish(library, original)["status"] == "ready"
+    meta = load_scene_metadata(library.library / original["key"])
+    source_path = Path(meta["source_geojson"])
+    remote.calls.clear()
+    next_review = library.estimate(AREA)
+    assert next_review["cached"] == next_review["files"] == 1
+    assert next_review["bytes"] == next_review["index_bytes"] == 0
+    assert finish(library, next_review)["status"] == "ready"
+    rebuilt = load_scene_metadata(library.library / next_review["key"])
+    assert rebuilt["lod1_quality"]["refined"] and not meta["lod1_quality"]["refined"]
+    assert not remote.calls and rebuilt["gba"] == meta["gba"]
+    new_path = Path(rebuilt["source_geojson"])
+    assert new_path != source_path and new_path.read_bytes() == source_path.read_bytes()
+    assert library.storage()["unused_files"] == 0
+
+
+def test_cache_change_after_review_cannot_silently_redownload_or_publish(client):
+    library, remote = client
+    review = library.estimate(AREA)
+    assert finish(library, review)["status"] == "ready"
+    source_path = Path(load_scene_metadata(library.library / review["key"])["source_geojson"])
+    remote.calls.clear()
+    other = library.estimate(dict(AREA, refine=False))
+    source_path.write_bytes(source_path.read_bytes() + b" ")
+    result = finish(library, other)
+    assert result["status"] == "failed" and "verification" in result["message"]
+    assert not remote.calls and not (library.library / other["key"]).exists()

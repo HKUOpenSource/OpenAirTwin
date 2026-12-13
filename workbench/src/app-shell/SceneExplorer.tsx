@@ -81,6 +81,7 @@ export default function SceneExplorer({ open, close, report }: Props) {
   const [box, setBox] = useState<Bounds | null>(null);
   const [access, setAccess] = useState<Access>("on_demand");
   const [odbl, setOdbl] = useState(true);
+  const [refine, setRefine] = useState(true);
   const [review, setReview] = useState<Estimate | null>(null);
   const [focus, setFocus] = useState<{ point: Point; zoom: number } | null>(
     null,
@@ -279,12 +280,13 @@ export default function SceneExplorer({ open, close, report }: Props) {
       const estimate = await explorer<Estimate>("/estimate", {
         label,
         access,
+        refine,
         ...(access === "full" ? { include_odbl: odbl } : {}),
         ...(rectangle
           ? { bbox: box }
           : { lat: Number(lat), lon: Number(lon), radius_m: metres }),
       });
-      if (estimate.access !== access) {
+      if (estimate.access !== access || estimate.refine !== refine) {
         throw new Error(
           "Server does not support this selection. Update it and review again.",
         );
@@ -463,10 +465,10 @@ export default function SceneExplorer({ open, close, report }: Props) {
           ) : (
             <Button
               label={
-                review.access === "on_demand"
-                  ? "Prepare scene"
-                  : review.files === review.cached
-                    ? "Prepare from cache"
+                review.files === review.cached
+                  ? "Prepare from cache"
+                  : review.access === "on_demand"
+                    ? "Prepare scene"
                     : "Download and prepare"
               }
               isLoading={disabled}
@@ -806,6 +808,16 @@ export default function SceneExplorer({ open, close, report }: Props) {
                     }}
                   />
                 ) : null}
+                <CheckboxInput
+                  label="Refine footprints"
+                  size="md"
+                  value={refine}
+                  isDisabled={disabled}
+                  onChange={(v) => {
+                    invalidate();
+                    setRefine(v);
+                  }}
+                />
               </section>
             </>
           )}

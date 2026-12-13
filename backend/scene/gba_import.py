@@ -2,13 +2,15 @@
 
 from dataclasses import replace
 import hashlib
+import re
+import shutil
 from pathlib import Path
 import tempfile
 
 from backend.scene.gba_parquet import ParquetTile, merge_parquet, parquet_metadata
 from backend.scene.gba_source import (
     GbaMergeResult, GbaSelection, GbaSourceError, GbaTile, ProgressCallback,
-    fetch_gba_tile_files, gba_metadata, merge_gba_tile,
+    cached_json_is_usable, fetch_gba_tile_files, gba_metadata, merge_gba_tile,
 )
 from backend.scene.geojson_buildings import GeoJsonBuildOptions, GeoJsonBuildResult, import_geojson_buildings
 
@@ -88,6 +90,44 @@ def build_on_demand_scene(
         return _import_merged(merge, merged_dir, selection, options, parquet_metadata(tiles), progress_cb)
 
 
+def cached_selection(
+    cache: Path, key: str, meta: dict, bounds: list, access: str, odbl: bool,
+) -> tuple[Path, dict] | None:
+    """Match only a complete sibling from Explorer, never a path supplied by metadata."""
+    gba = meta.get("gba")
+    if not isinstance(gba, dict) or meta.get("scene_id") != key:
+        return None
+    digest = gba.get("merged_sha256")
+    ids = gba.get("tile_ids")
+    if (not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)
+            or not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)
+            or gba.get("selection_wgs84") != bounds or gba.get("access", "full") != access
+            or gba.get("odbl_polygons_included") is not odbl or gba.get("max_buildings") is not None):
+        return None
+    path = cache / "merged" / f"{key}-{digest}.geojson"
+    if cache.is_symlink() or path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        return None
+    return (path, gba) if cached_json_is_usable(path) else None
+
+
+def rebuild_selection(source: Path, provenance: dict, options: GeoJsonBuildOptions,
+                      progress_cb: ProgressCallback) -> GeoJsonBuildResult:
+    # Give the second scene independent ownership so deleting the first cannot
+    # orphan this scene's input. Verify the staged copy before promoting it.
+    if source.is_symlink() or source.parent.is_symlink() or source.parent.parent.is_symlink():
+        raise ValueError("Local cache changed. Review this area again.")
+    with tempfile.TemporaryDirectory(dir=source.parent) as tmp:
+        progress_cb(0.1, "Reusing local building data")
+        staged = Path(tmp) / source.name
+        shutil.copyfile(source, staged)
+        digest = _sha256(staged, progress_cb)
+        if digest != provenance["merged_sha256"]:
+            raise ValueError("Local building data failed verification. Check the cache.")
+        target = source.parent / f"{options.scene_id}-{digest}.geojson"
+        staged.replace(target)
+    return _build_footprints(target, options, provenance, progress_cb)
+
+
 def _import_merged(
     merge: GbaMergeResult, merged_dir: Path, selection: GbaSelection,
     options: GeoJsonBuildOptions, provenance: dict, progress_cb: ProgressCallback,
@@ -103,6 +143,12 @@ def _import_merged(
     progress_cb(0.75, f"Merged {merge.feature_count:,} buildings ({merge.height_count:,} with heights)")
     if merge.height_count == 0:
         progress_cb(0.75, "Warning: no usable LoD1 heights. Using the importer's default height.")
+    return _build_footprints(merged_path, options, provenance, progress_cb)
+
+
+def _build_footprints(
+    merged_path: Path, options: GeoJsonBuildOptions, provenance: dict, progress_cb: ProgressCallback,
+) -> GeoJsonBuildResult:
     return import_geojson_buildings(
         replace(options, input_path=merged_path, gba=provenance),
         progress_cb=lambda fraction, message: progress_cb(0.75 + 0.25 * fraction, message),

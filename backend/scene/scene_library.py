@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 import hashlib
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -59,6 +60,21 @@ def _coordinates(value, length):
                     for i, v in enumerate(value))):
         return value
     return None
+
+
+def _lod1_quality(meta):
+    """Expose only the supported summary, never per-feature reports in list responses."""
+    report = meta.get("lod1_quality")
+    if not isinstance(report, dict) or report.get("version") != 1 or type(report.get("refined")) is not bool:
+        return None
+    counts = ("solids", "adjusted", "squared", "duplicates", "merged", "overlaps", "contained",
+              "shared_walls", "low", "fallback", "clamped", "thin_roofs", "courtyards", "vertices_removed")
+    if any(type(report.get(k)) is not int or report[k] < 0 for k in counts):
+        return None
+    limits = ("max_shift_m", "max_area_fraction")
+    if any(type(report.get(k)) not in (int, float) or not 0 <= report[k] < math.inf for k in limits):
+        return None
+    return {key: report[key] for key in ("refined", *counts, *limits)}
 
 
 def _metadata(root: Path, *, strict=False):
@@ -272,6 +288,7 @@ class SceneLibrary:
                     source_tiles=ids if isinstance(ids, list) and all(isinstance(i, str) for i in ids) else [],
                     access=gba.get("access", "full") if gba else None,
                     odbl=gba.get("odbl_polygons_included"),
+                    lod1_quality=_lod1_quality(meta) if gba else None,
                     provider=meta.get("provider", "open3dhk"), buildings=meta.get("building_count"),
                     repaired=meta.get("repaired_feature_count"), skipped=meta.get("skipped_feature_count"),
                     tiles=meta.get("tile_count"), center=_coordinates(meta.get("origin_wgs84"), 2),

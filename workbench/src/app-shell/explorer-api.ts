@@ -1,7 +1,27 @@
 export type Point = [lat: number, lon: number];
 export type Bounds = [west: number, south: number, east: number, north: number];
 export type Access = "on_demand" | "full";
+interface GeometryQuality {
+  refined: boolean;
+  adjusted: number;
+  squared: number;
+  vertices_removed: number;
+  duplicates: number;
+  merged: number;
+  overlaps: number;
+  contained: number;
+  shared_walls: number;
+  low: number;
+  fallback: number;
+  clamped: number;
+  solids: number;
+  courtyards: number;
+  thin_roofs: number;
+  max_shift_m: number;
+  max_area_fraction: number;
+}
 export interface Scene {
+  lod1_quality?: GeometryQuality | null;
   access?: Access | null;
   key: string;
   label: string;
@@ -59,7 +79,12 @@ export interface Library {
   scenes: Scene[];
   job: Job | null;
 }
-export type Estimate = { key: string; bounds: Bounds; access: Access } & (
+export type Estimate = {
+  key: string;
+  bounds: Bounds;
+  access: Access;
+  refine: boolean;
+} & (
   | { ready: true }
   | {
       ready: false;

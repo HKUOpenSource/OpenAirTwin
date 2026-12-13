@@ -46,6 +46,8 @@ replace LoD3 facade, roof, or terrain detail.
    official dataset, for offline reuse of cached tiles, or to exclude ODbL
    footprints. Review then checks the official index and missing file sizes.
    Unknown sizes are shown separately. Estimates expire after 15 minutes.
+   **Refine footprints** is on by default for new areas. Clear it to keep
+   the original footprint layout or reopen an area from an older release.
 4. Confirm preparation. The server reserves 512 MiB of free space in
    addition to the estimated transfer. Allow space for meshes and bundles.
    One job runs per server. Reopen the dialog to check progress. Cancellation
@@ -58,7 +60,12 @@ replace LoD3 facade, roof, or terrain detail.
 
 The library lives under `OAT_GENERATED_ROOT` (normally `generated/`). New
 scenes are published under `world-scenes/` only after validation. Identical
-areas, access modes and ODbL choices reuse the prepared scene regardless of its label.
+areas, access modes, ODbL choices and refinement settings reuse the prepared
+scene regardless of its label. Switching only the refinement setting creates a
+second scene. If the first scene's complete merged GeoJSON is still cached,
+**Prepare from cache** verifies its SHA-256 and gives the second scene its
+own copy. A failed verification stops preparation. Missing inputs require a
+new download estimate. No saved scene is rebuilt on open.
 The list also includes the startup scene and marked GBA imports placed
 directly under the generated directory. Restarting the server returns to the
 startup scene and preserves completed scenes. Running jobs end with the server.
@@ -394,6 +401,51 @@ An overhanging building keeps its full geometry without extending the
 measurement surface. The camera frames the selected ground whether the
 basemap is visible or hidden. Keep receiver grids within the loaded area.
 
+### LoD1 footprint refinement and quality checks
+
+Open **My scenes → Manage → Scene details → Geometry quality**. Expand
+**View metrics** to check adjustments, height handling and unresolved
+geometry. Older scenes have no report. The GBA command-line importer
+also enables refinement by default. Pass `--no-refine` to retain the
+existing projection, repair and extrusion pipeline with quality checks.
+
+- Refinement runs in local ENU metres at mesh precision. Isolated shallow
+  bends within 1° or short edges under 20 cm are candidates for removal
+  when the point is within 5 cm of the replacement segment. The importer
+  protects runs of curved edges, sharp corners and interior rings.
+- Four walls at least 1 m long and within 3° of perpendicular may be fitted
+  to a rotated rectangle. The candidate must preserve tile membership,
+  topology and courtyards. Both boundaries must lie within 15 cm of each
+  other and their symmetric difference must cover at most 0.5% of the
+  original area. Adjustments skip repaired footprints and buildings within
+  31 cm of a neighbour.
+- Exact duplicate footprints with the same reliable height and tile set
+  share a single solid. An isolated pair may be united only at equal source
+  heights with identical tile membership, no holes or prior repairs, and an
+  overlap of at most 1 m² and 1% of the smaller footprint. Float rounding of
+  the union must stay within 2 mm and 0.001% symmetric difference.
+  Touching buildings retain their shared walls. Other overlaps, including
+  containment and possible tower/podium arrangements, stay in the model.
+  Counts refer to pairs. Overlapping solids may still affect ray paths.
+- For convex roofs with a triangle angle under 5°, the importer compares
+  the fan with constrained Delaunay triangulation and prefers fewer thin
+  triangles, then the larger minimum angle. Every new GBA solid must pass
+  edge pairing, Euler characteristic, orientation and volume checks before
+  publication. These checks apply to individual solids.
+  A scene with over a million neighbouring candidate pairs needs a smaller
+  selection.
+
+The summary lives in `scene_metadata.json` under `lod1_quality`. The
+companion `lod1_quality.json` records each adjustment, duplicate and
+union, plus up to 100 examples each of retained overlaps and height flags.
+Source pairs are one-based feature and polygon positions in the saved
+merged GeoJSON. A low height is under 1 m after extrusion, so it can also
+be clamped. Refinement leaves the existing height policy in place. The
+reported maximum shift is the discrete boundary Hausdorff distance for
+individual adjustments. Union metrics compare the rounded result with
+the exact union. Each scene's PLY meshes, receiver index and rendering
+share the same geometry. Recompute simulations after changing modes.
+
 ### LoD1 display
 
 GlobalBuildingAtlas scenes use flat face normals in both lightweight and
@@ -511,8 +563,8 @@ tests from the repository root. The optional CPU test also needs the full
 runtime and LLVM.
 
 ```bash
-./.venv/bin/python -m pytest tests/test_gba_source.py tests/test_geojson_buildings.py tests/test_gba_integration.py tests/test_gba_geometry.py tests/test_scene_explorer.py
-CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest tests/test_gba_integration.py tests/test_gba_geometry.py -k "outdoor_export_cpu or occlusion_cpu"
+./.venv/bin/python -m pytest tests/test_gba_source.py tests/test_geojson_buildings.py tests/test_gba_integration.py tests/test_gba_geometry.py tests/test_lod1_quality.py tests/test_scene_explorer.py tests/test_gba_parquet.py
+CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytest tests/test_gba_integration.py tests/test_gba_geometry.py -k "outdoor_export_cpu or occlusion_cpu or facade_reflection_cpu"
 ```
 
 ## Limitations

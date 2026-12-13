@@ -274,13 +274,14 @@ def test_rejected_rerun_preserves_part_ii_cache(tmp_path, monkeypatch):
     index.write_text('{"features":[{"properties":{"tile":"africa/e000_n05_e005_n00"}}]}')
     args = ["gba", "--bbox", "0,0,0.001,0.001", "--scene-root", str(root),
             "--cache-dir", str(cache), "--scene-id", "part2", "--tile-index", str(index)]
-    monkeypatch.setattr(sys, "argv", args + ["--no-odbl"])
+    monkeypatch.setattr(sys, "argv", args + ["--no-odbl", "--no-refine"])
     cli.main()
     meta = root / "scene_metadata.json"
     previous = meta.read_bytes()
     data = json.loads(previous)
     merged = Path(data["source_geojson"])
     assert not data["gba"]["odbl_polygons_included"]
+    assert not data["lod1_quality"]["refined"]
     assert data["building_count"] == 1
     monkeypatch.setattr(sys, "argv", args)
     with pytest.raises(SystemExit, match="not empty"):
@@ -289,6 +290,7 @@ def test_rejected_rerun_preserves_part_ii_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", args + ["--replace"])
     cli.main()
     assert json.loads(meta.read_bytes())["building_count"] == 2
+    assert json.loads(meta.read_bytes())["lod1_quality"]["refined"]
     assert hashlib.sha256(merged.read_bytes()).hexdigest() == data["gba"]["merged_sha256"]
 
 
