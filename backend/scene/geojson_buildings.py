@@ -722,9 +722,11 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
 
     nearest = min(tiles, key=lambda key: (key[0]**2 + key[1]**2, key))
     default_tile_id, _ = _tile_id(nearest[0] - min_col, nearest[1] - min_row, tile_prefix)
+    generation_id = uuid4().hex
     coverage = {
         "schema_version": COVERAGE_SCHEMA_VERSION,
         "scene_id": options.scene_id,
+        "generation_id": generation_id,
         "label": options.scene_label,
         "source_crs": "EPSG:3857",
         "tile_size_m": tile_size,
@@ -742,6 +744,7 @@ def _generate(options, input_path, scene_root, progress_cb) -> GeoJsonBuildResul
     metadata = {
         "schema_version": METADATA_SCHEMA_VERSION,
         "scene_id": options.scene_id,
+        "generation_id": generation_id,
         "label": options.scene_label,
         "source": str(input_path),
         "source_format": "geojson",

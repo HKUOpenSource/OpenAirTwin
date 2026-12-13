@@ -683,6 +683,27 @@ class ServerHardeningTests(unittest.TestCase):
             thread.join(timeout=2)
             server.server_close()
 
+    def test_generated_scene_rejects_hong_kong_download(self) -> None:
+        server, thread = self.run_server(SimpleNamespace(
+            manifest=SimpleNamespace(metadata={"source_format": "geojson"}),
+            tile_download_job_manager=BusyTileDownloadJobManager(),
+        ))
+        try:
+            host, port = server.server_address
+            request = urllib.request.Request(
+                f"http://{host}:{port}/api/scene/tile-downloads",
+                data=json.dumps({"tile_id": "11_SW_7A"}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request)
+            self.assertEqual(error.exception.code, 400)
+            self.assertIn("disabled", json.load(error.exception)["error"])
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+            server.server_close()
+
     def test_tile_download_busy_returns_409(self) -> None:
         server, thread = self.run_server(
             SimpleNamespace(

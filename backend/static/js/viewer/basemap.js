@@ -31,52 +31,33 @@ function coverageBounds(corners) {
   return {west, east, south, north};
 }
 
-function localTileBounds(modelEntries, tileId) {
-  const box = new THREE.Box3();
-  let hasGround = false;
-  for (const entry of modelEntries.values()) {
-    if (entry.bundle.tile !== tileId) {
-      continue;
+function tileGeometry(tasks, bounds) {
+  // Use the same projected corners as the entry map. A single indexed mesh
+  // leaves gaps in sparse selections and never stretches to building bounds.
+  const mercatorY = (lat) => Math.asinh(Math.tan(lat * Math.PI / 180));
+  const south = mercatorY(bounds.south);
+  const height = mercatorY(bounds.north) - south;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  for (const {local, corners} of tasks) {
+    const [w, s, e, n] = local;
+    const i = positions.length / 3;
+    positions.push(w, n, 0, e, n, 0, e, s, 0, w, s, 0);
+    for (const [lon, lat] of corners) {
+      uvs.push((lon - bounds.west) / (bounds.east - bounds.west), (mercatorY(lat) - south) / height);
     }
-    if (entry.bundle.category !== "TERRAIN_TB") {
-      continue;
-    }
-    const geometry = entry.object.geometry;
-    if (!geometry?.boundingBox) {
-      geometry?.computeBoundingBox?.();
-    }
-    if (geometry?.boundingBox) {
-      box.union(geometry.boundingBox);
-      hasGround = true;
-    }
+    indices.push(i, i + 3, i + 1, i + 1, i + 3, i + 2);
   }
-  if (!hasGround) {
-    for (const entry of modelEntries.values()) {
-      if (entry.bundle.tile !== tileId) {
-        continue;
-      }
-      const geometry = entry.object.geometry;
-      if (!geometry?.boundingBox) {
-        geometry?.computeBoundingBox?.();
-      }
-      if (geometry?.boundingBox) {
-        box.union(geometry.boundingBox);
-      }
-    }
-  }
-  if (box.isEmpty()) {
-    return null;
-  }
-  return {
-    west: box.min.x,
-    east: box.max.x,
-    south: box.min.y,
-    north: box.max.y,
-  };
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  return geometry;
 }
 
 /**
- * Renders a decorative OpenFreeMap Positron snapshot in the Three.js scene.
+ * Renders a decorative OpenFreeMap snapshot in the Three.js scene.
  *
  * This group is deliberately separate from the model group: it is never
  * ray-cast, never sent to Sionna RT, and never included in scene bounds or
@@ -95,6 +76,7 @@ export class ViewerBasemap {
     this.active = false;
     this.attribution = null;
     this.snapshotCache = new Map();
+    this.attributionVisible = false;
   }
 
   #ensureAttribution() {
@@ -115,7 +97,12 @@ export class ViewerBasemap {
   }
 
   setAttributionVisible(visible) {
-    const shouldShow = Boolean(visible);
+    this.attributionVisible = Boolean(visible);
+    this.#syncAttribution();
+  }
+
+  #syncAttribution() {
+    const shouldShow = this.attributionVisible;
     if (!shouldShow && !this.attribution) {
       return;
     }
@@ -136,7 +123,7 @@ export class ViewerBasemap {
     this.generation += 1;
     this.#clearPlanes();
     this.active = false;
-    this.setAttributionVisible(false);
+    this.#syncAttribution();
   }
 
   async #snapshot(bounds) {
@@ -166,11 +153,11 @@ export class ViewerBasemap {
     return snapshot;
   }
 
-  async update({tileIds = [], coverageTiles = [], modelEntries = new Map()} = {}) {
+  async update({tileIds = [], coverageTiles = []} = {}) {
     const generation = ++this.generation;
     this.#clearPlanes();
     this.active = false;
-    this.setAttributionVisible(false);
+    this.#syncAttribution();
 
     const coverageById = new Map(
       (Array.isArray(coverageTiles) ? coverageTiles : [])
@@ -181,25 +168,18 @@ export class ViewerBasemap {
     for (const tileId of [...new Set(tileIds)]) {
       const coverage = coverageById.get(tileId);
       const wgs84 = coverageBounds(coverage?.wgs84_corners);
-      const local = localTileBounds(modelEntries, tileId);
-      if (!wgs84 || !local || local.east <= local.west || local.north <= local.south) {
+      const local = coverage?.local_bounds;
+      const corners = coverage?.wgs84_corners;
+      if (!wgs84 || corners.length !== 4 || !Array.isArray(local) || local.length !== 4
+          || !local.every(Number.isFinite) || local[0] >= local[2] || local[1] >= local[3]) {
         continue;
       }
-      tasks.push({tileId, wgs84, local});
+      tasks.push({wgs84, local, corners});
     }
     if (!tasks.length) {
       return false;
     }
 
-    const localUnion = tasks.reduce(
-      (acc, task) => ({
-        west: Math.min(acc.west, task.local.west),
-        east: Math.max(acc.east, task.local.east),
-        south: Math.min(acc.south, task.local.south),
-        north: Math.max(acc.north, task.local.north),
-      }),
-      {west: Infinity, east: -Infinity, south: Infinity, north: -Infinity},
-    );
     const wgs84Union = tasks.reduce(
       (acc, task) => ({
         west: Math.min(acc.west, task.wgs84.west),
@@ -231,9 +211,7 @@ export class ViewerBasemap {
     );
     texture.needsUpdate = true;
 
-    const width = localUnion.east - localUnion.west;
-    const height = localUnion.north - localUnion.south;
-    const geometry = new THREE.PlaneGeometry(width, height);
+    const geometry = tileGeometry(tasks, wgs84Union);
     const material = new THREE.MeshBasicMaterial({
       map: texture,
       side: THREE.DoubleSide,
@@ -246,11 +224,7 @@ export class ViewerBasemap {
     });
     material.toneMapped = false;
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(
-      (localUnion.west + localUnion.east) / 2,
-      (localUnion.south + localUnion.north) / 2,
-      BASEMAP_ELEVATION_M,
-    );
+    mesh.position.z = BASEMAP_ELEVATION_M;
     mesh.renderOrder = 1;
     mesh.frustumCulled = false;
     mesh.userData.viewerBasemap = true;
@@ -258,7 +232,7 @@ export class ViewerBasemap {
     this.planes.push({mesh});
 
     this.active = true;
-    this.setAttributionVisible(true);
+    this.#syncAttribution();
     return true;
   }
 

@@ -496,7 +496,6 @@ export class Viewer {
     return this.basemap.update({
       tileIds,
       coverageTiles,
-      modelEntries: this.modelEntries,
     });
   }
 

@@ -171,6 +171,7 @@ def test_cross_tile_los_and_outdoor_export_cpu(tmp_path, monkeypatch):
 
     if os.environ.get("OAT_RUN_REAL_RUNTIME_TESTS") != "1":
         pytest.skip("requires full runtime and LLVM")
+    import sionna.rt  # Initialize the backend before the first Dr.Jit cache flush.
     from backend import config
     from backend.rt.deepmimo_export_worker import run
     from backend.rt.runtime import RTRuntime

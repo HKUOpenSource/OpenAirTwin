@@ -2,6 +2,9 @@ import {
   createTileDownloadJob,
   cancelTileDownloadJob,
   getManifest,
+  getSceneCoverage,
+  isGeneratedScene,
+  validateSceneCoverage,
   getOpen3dHkTileCoverage,
   getRtCapabilities,
   getRtSceneSelection,
@@ -298,6 +301,14 @@ function attachRuntimeEvents() {
   devicePicking.attachPointerEvents(appShellRuntime.hosts.require("view"));
 }
 
+async function loadCoverage(manifestRequest) {
+  const request = getSceneCoverage().catch(() => null);
+  const manifest = await manifestRequest;
+  const coverage = await request;
+  if (!isGeneratedScene(manifest.scene) && !coverage) return getOpen3dHkTileCoverage();
+  return validateSceneCoverage(manifest, coverage);
+}
+
 async function bootstrap() {
   appShellRuntime = mountAppShell({
     activeMode: state.mode,
@@ -322,10 +333,11 @@ async function bootstrap() {
   sceneRenderState.showOverlay({title: "Loading Scene", message: "Loading manifest...", percent: 10, force: true});
   attachRuntimeEvents();
   sceneRenderState.showOverlay({title: "Loading Scene", message: "Loading capabilities...", percent: 14, force: true});
+  const manifestRequest = getManifest();
   const [rtCapabilities, manifest, coverage] = await Promise.all([
     getRtCapabilities(),
-    getManifest(),
-    getOpen3dHkTileCoverage(),
+    manifestRequest,
+    loadCoverage(manifestRequest),
   ]);
   state.rtCapabilities = rtCapabilities;
   solverControls.applyRtCapabilities(state.rtCapabilities);
@@ -373,6 +385,15 @@ bootstrap().catch((error) => {
   } catch (cleanupError) {
     console.error("Failed to restore the UI after startup error", cleanupError);
   }
-  if (dialogController) return showErrorDialog("Startup Failed", error);
+  if (dialogController) {
+    return dialogController.confirm({
+      title: "Startup Failed",
+      message: errorMessage(error),
+      confirmLabel: "Reload",
+      variant: "error",
+    }).then((retry) => {
+      if (retry) window.location.reload();
+    });
+  }
   console.error("Startup Failed", error);
 });

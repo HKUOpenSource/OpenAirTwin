@@ -289,3 +289,90 @@ test("a stalled style times out and cannot replace the local fallback later", as
     local: true,
   });
 });
+
+test("generated coverage failure stays isolated and reloads the same scene", async ({ page }) => {
+  const tile = {
+    id: "gba_000_000", mesh_count: 1, bundle_count: 0,
+    wgs84_corners: [[51.38, 35.7], [51.39, 35.7], [51.39, 35.69], [51.38, 35.69]],
+    local_bounds: [-500, -500, 500, 500],
+  };
+  const scene = { scene_id: "test_gba", source_format: "geojson", generation_id: "new",
+    default_tile_ids: [tile.id], label: "GBA test" };
+  const hkRequests = [];
+  page.on("request", (request) => {
+    if (/open3dhk_tile_coverage|tile-downloads/.test(request.url())) hkRequests.push(request.url());
+  });
+  await page.route(styleUrl, (route) => route.fulfill({ json: fixtureStyle }));
+  await page.route("**/api/scene/manifest", (route) => route.fulfill({ json: {
+    scene_id: scene.scene_id, scene, tiles: [tile], bundles: [], meshes: [], integrity: {},
+  }}));
+  let attempt = 0;
+  await page.route("**/api/scene/coverage", (route) => {
+    attempt += 1;
+    if (attempt === 1) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: {
+      scene_id: scene.scene_id, generation_id: attempt === 2 ? "old" : "new", tiles: [tile],
+    }});
+  });
+  await page.goto("/");
+  for (const expected of [2, 3]) {
+    await page.getByRole("button", { name: "Reload" }).click();
+    await expect.poll(() => attempt).toBe(expected);
+  }
+  await expect(page.getByRole("button", { name: "Load Selected Tiles" })).toBeEnabled();
+  const overview = await page.evaluate(async () => {
+    const { entryMap } = await import("/js/app_state.js?v=20260723-radar-shared-groups");
+    return { ids: [...entryMap.tilesById.keys()], center: entryMap.map.getCenter() };
+  });
+  expect(overview.ids).toEqual([tile.id]);
+  expect(overview.center.lng).toBeCloseTo(51.385, 2);
+  expect(hkRequests).toEqual([]);
+});
+
+test("a sparse ten-to-one selection maps the cropped snapshot to tile corners", async ({ page }) => {
+  const tiles = [0, 9].map((i) => {
+    const west = i / 100;
+    const east = (i + 1) / 100;
+    return {
+      id: "gba_00" + i + "_000",
+      mesh_count: 1,
+      bundle_count: 0,
+      wgs84_corners: [[west, 0.01], [east, 0.01], [east, 0], [west, 0]],
+      local_bounds: [1000 * i, 0, 1000 * (i + 1), 1000],
+    };
+  });
+  const ids = tiles.map((tile) => tile.id);
+  const scene = { scene_id: "strip", source_format: "geojson", default_tile_ids: ids };
+  await page.route("https://tiles.openfreemap.org/styles/*", (route) =>
+    route.fulfill({ json: { version: 8, sources: {}, layers: [fixtureStyle.layers[0]] } }),
+  );
+  await page.route("**/api/scene/manifest", (route) => route.fulfill({
+    json: { scene_id: scene.scene_id, scene, tiles, bundles: [], meshes: [], integrity: {} },
+  }));
+  await page.route("**/api/scene/coverage", (route) =>
+    route.fulfill({ json: { scene_id: scene.scene_id, tiles } }),
+  );
+  await page.route("**/api/rt/scene-selection", (route) => route.fulfill({
+    json: { ok: true, status: "ready", generation: 1, selected_tile_ids: ids, active_tile_ids: ids },
+  }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load Selected Tiles" }).click();
+  await expect.poll(() => page.evaluate(async () => {
+    const { viewerRef } = await import("/js/app_state.js?v=20260723-radar-shared-groups");
+    const mesh = viewerRef.current?.basemap?.planes?.[0]?.mesh;
+    if (!mesh) return null;
+    const { width, height } = mesh.material.map.image;
+    const { position, uv } = mesh.geometry.attributes;
+    return {
+      aspect: Math.round(10 * width / height) / 10,
+      x: Array.from({ length: position.count }, (_, i) => position.getX(i)),
+      u: Array.from({ length: uv.count }, (_, i) => Math.round(10 * uv.getX(i))),
+      v: Array.from({ length: uv.count }, (_, i) => uv.getY(i)),
+    };
+  }), { timeout: 30000 }).toEqual({
+    aspect: 10,
+    x: [0, 1000, 1000, 0, 9000, 10000, 10000, 9000],
+    u: [0, 1, 1, 0, 9, 10, 10, 9],
+    v: [1, 1, 0, 0, 1, 1, 0, 0],
+  });
+});

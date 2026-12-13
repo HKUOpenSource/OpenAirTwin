@@ -154,16 +154,36 @@ export async function renderBasemapSnapshot({
     });
     const source = activeMap.getCanvas();
     const output = document.createElement("canvas");
-    const scale = Math.min(1, 2048 / source.width, 2048 / source.height);
-    output.width = Math.max(1, Math.round(source.width * scale));
-    output.height = Math.max(1, Math.round(source.height * scale));
+    // fitBounds can add margins for long, thin selections or capped zoom.
+    // Crop to the requested corners in backing-store pixels, including DPR.
+    const nw = activeMap.project([bounds.west, bounds.north]);
+    const se = activeMap.project([bounds.east, bounds.south]);
+    const sx = source.width / container.clientWidth;
+    const sy = source.height / container.clientHeight;
+    const cropWidth = (se.x - nw.x) * sx;
+    const cropHeight = (se.y - nw.y) * sy;
+    if (!(cropWidth > 0 && cropHeight > 0))
+      throw new Error("Invalid basemap crop");
+    const scale = Math.min(1, 2048 / cropWidth, 2048 / cropHeight);
+    output.width = Math.max(1, Math.round(cropWidth * scale));
+    output.height = Math.max(1, Math.round(cropHeight * scale));
     const outputContext = output.getContext("2d");
     if (!outputContext)
       throw new Error("Could not create basemap snapshot canvas");
     // The 3D ground plane is viewed at a grazing angle and downsampled, which
     // otherwise washes out road and label contrast.
     outputContext.filter = "saturate(1.65) contrast(1.28) brightness(0.96)";
-    outputContext.drawImage(source, 0, 0, output.width, output.height);
+    outputContext.drawImage(
+      source,
+      nw.x * sx,
+      nw.y * sy,
+      cropWidth,
+      cropHeight,
+      0,
+      0,
+      output.width,
+      output.height,
+    );
     outputContext.filter = "none";
     return output;
   } finally {

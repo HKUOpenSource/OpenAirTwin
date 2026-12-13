@@ -116,11 +116,26 @@ export function getSceneCoverage() {
 }
 
 export function getOpen3dHkTileCoverage() {
-  // The server serves generated-scene coverage when available and falls back
-  // to the bundled Open3Dhk coverage for the Hong Kong LoD3 scene.
-  return getSceneCoverage().catch(() =>
-    requestJson("/assets/open3dhk_tile_coverage.json", {timeoutMs: API_TIMEOUTS.metadata}),
-  );
+  return requestJson("/assets/open3dhk_tile_coverage.json", {timeoutMs: API_TIMEOUTS.metadata});
+}
+
+export function isGeneratedScene(scene) {
+  return scene?.source_format === "geojson" || scene?.capabilities?.incremental_download === false;
+}
+
+export function validateSceneCoverage(manifest, coverage) {
+  if (!isGeneratedScene(manifest.scene)) return coverage;
+  const ids = new Set(manifest.tiles.map((tile) => tile.id));
+  const valid = coverage?.scene_id === manifest.scene_id
+    && coverage.generation_id === manifest.scene.generation_id
+    && Array.isArray(coverage.tiles) && coverage.tiles.length > 0
+    && coverage.tiles.length === ids.size
+    && coverage.tiles.every((tile) => ids.delete(tile.id)
+      && Array.isArray(tile.wgs84_corners) && tile.wgs84_corners.length === 4
+      && tile.wgs84_corners.every((point) => Array.isArray(point) && point.length === 2
+        && point.every(Number.isFinite)));
+  if (!valid) throw new Error("Missing or mismatched coverage for the generated scene.");
+  return coverage;
 }
 
 export function getRtCapabilities() {

@@ -16,9 +16,19 @@ def load_scene_metadata(scene_root: Path) -> dict:
     path = Path(scene_root) / SCENE_METADATA_FILENAME
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
+        if (path.parent / ".openairtwin-geojson.json").exists():
+            raise ValueError("Generated scene metadata is missing")
         return {}
-    return payload if isinstance(payload, dict) else {}
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid scene metadata")
+    return payload
+
+
+def allows_tile_downloads(metadata: dict) -> bool:
+    return (metadata.get("source_format") != "geojson"
+            and metadata.get("provider", "open3dhk") == "open3dhk"
+            and metadata.get("capabilities", {}).get("incremental_download", True))
 
 
 def _load_json_object(path: Path) -> dict | None:
@@ -37,7 +47,7 @@ def load_scene_coverage(scene_root: Path) -> dict:
     if payload is not None and isinstance(payload.get("tiles"), list):
         return payload
     metadata = load_scene_metadata(scene_root)
-    if metadata.get("source_format") == "geojson":
+    if not allows_tile_downloads(metadata):
         # A generated scene without coverage is incomplete; do not present the
         # bundled Hong Kong coverage as if it belonged to that scene.
         return {"tile_count": 0, "tiles": []}

@@ -387,7 +387,8 @@ class FrontendRegressionTests(unittest.TestCase):
 
         self.assertIn("export function getOpen3dHkTileCoverage()", api_source)
         self.assertIn("const [rtCapabilities, manifest, coverage] = await Promise.all([", app_source)
-        self.assertIn("getOpen3dHkTileCoverage(),", app_source)
+        self.assertIn("loadCoverage(manifestRequest)", app_source)
+        self.assertIn("!isGeneratedScene(manifest.scene) && !coverage", app_source)
         self.assertIn("state.entry.coverage = coverage;", app_source)
         self.assertIn("buildEntryOverview(state.manifest, state.entry.coverage)", app_source)
         self.assertIn("const coverageById = new Map();", source)

@@ -1,3 +1,4 @@
+import {isGeneratedScene} from "/js/api.js";
 import {
   ENTRY_BASEMAP_ATTRIBUTION,
   ENTRY_BASEMAP_STYLE,
@@ -81,7 +82,7 @@ function setEntrySearchQuery(query) {
 
 
 function hasGeneratedSceneMetadata() {
-  return Boolean(state.entry.overview?.scene && Object.keys(state.entry.overview.scene).length);
+  return isGeneratedScene(state.entry.overview?.scene);
 }
 
 function tileIdAtLatLng(latLng) {
@@ -293,7 +294,7 @@ function buildEntryPlaceSearchUrl(query) {
   const countryCodes = scene.nominatim_countrycodes;
   if (countryCodes) {
     url.searchParams.set("countrycodes", countryCodes);
-  } else if (!Object.keys(scene).length) {
+  } else if (!isGeneratedScene(scene)) {
     // Preserve the existing Hong Kong-only search behaviour for the bundled scene.
     url.searchParams.set("countrycodes", NOMINATIM_HK_COUNTRYCODES);
   }
@@ -396,7 +397,7 @@ function buildEntryOverview(manifest, coverage = null) {
   // Only generated scenes use coverage-derived bounds for the initial view.
   // The bundled Hong Kong scene keeps its existing HK1980 model bounds.
   let latLngBounds = null;
-  if (Object.keys(scene).length && window.L?.latLngBounds) {
+  if (isGeneratedScene(scene) && window.L?.latLngBounds) {
     const corners = [];
     for (const tile of coverageById.values()) {
       for (const corner of tile.wgs84_corners) {
@@ -577,7 +578,7 @@ function selectEntryMapTile(tileId) {
     return;
   }
   if (!state.entry.overview?.tileById.has(tileId)) {
-    downloadEntryMapTile(tileId);
+    if (!hasGeneratedSceneMetadata()) downloadEntryMapTile(tileId);
     return;
   }
   toggleTileChecked(tileId);
@@ -734,7 +735,7 @@ function ensureEntryMap(overview = null) {
   entryMap.tileLayerGroup = window.L.featureGroup().addTo(entryMap.map);
   bindEntryTileLayerEvents(entryMap.tileLayerGroup);
 
-  const hasSceneMetadata = Boolean(overview?.scene && Object.keys(overview.scene).length);
+  const hasSceneMetadata = isGeneratedScene(overview?.scene);
   const fallbackImage = hasSceneMetadata ? overview.scene.fallback_image : ENTRY_MAP_IMAGE.path;
   if (fallbackImage) {
     entryMap.fallbackLayer = window.L.imageOverlay(
@@ -794,7 +795,7 @@ function buildEntryMap(overview) {
   for (const tileId of [...interactiveTileIds].sort(compareTileIds)) {
     const coverageTile = overview.coverageById.get(tileId);
     const corners = coverageTileCorners(coverageTile);
-    const hkBounds = boundsForTileId(tileId);
+    const hkBounds = isGeneratedScene(overview.scene) ? null : boundsForTileId(tileId);
     let latLngBounds = null;
     if (hkBounds) {
       // Keep the bundled Hong Kong scene on its existing grid bounds.
@@ -809,7 +810,7 @@ function buildEntryMap(overview) {
       id: tileId,
       displayId: toDisplayTileId(tileId),
       inScene: overview.tileById.has(tileId),
-      downloadable: overview.coverageById.has(tileId),
+      downloadable: !isGeneratedScene(overview.scene) && overview.coverageById.has(tileId),
       selected: false,
       loaded: false,
       downloading: state.entry.downloadingTileIds.has(tileId),
@@ -896,7 +897,7 @@ function syncEntryOverviewUi() {
 
   for (const [tileId, tileEntry] of entryMap.tilesById.entries()) {
     const inScene = overview.tileById.has(tileId);
-    const downloadable = overview.coverageById.has(tileId);
+    const downloadable = !isGeneratedScene(overview.scene) && overview.coverageById.has(tileId);
     const selected = selectedSet.has(tileId);
     const isLoaded = loadedSet.has(tileId);
     const downloading = state.entry.downloadingTileIds.has(tileId);

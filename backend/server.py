@@ -26,7 +26,7 @@ from backend.rt.common import antenna_array_capabilities
 from backend.rt.runtime import RTRuntime, SceneNotReady
 from backend.scene.incremental_tiles import download_stage_and_integrate_tile, normalize_tile_id
 from backend.scene.open3dhk_coverage import is_open3dhk_download_base_url, open3dhk_tile_is_downloadable
-from backend.scene.scene_catalog import load_scene_coverage
+from backend.scene.scene_catalog import allows_tile_downloads, load_scene_coverage
 from backend.scene.tile_bundles import (
     compressed_tile_bundle_path,
     ensure_tile_bundle,
@@ -196,6 +196,8 @@ class AppState:
                 self.manifest_lookup = manifest_lookup
 
     def download_and_integrate_tile(self, tile_id: str, *, progress_cb=None, cancel_check=None) -> dict:
+        if not allows_tile_downloads(self.manifest.metadata):
+            raise ValueError("Incremental tile downloads are disabled for this scene")
         result = download_stage_and_integrate_tile(
             tile_id,
             scene_root=config.SCENE_ROOT,
@@ -643,6 +645,9 @@ class RequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/scene/tile-downloads":
                 payload = self.read_json_body()
+                manifest = getattr(self.app_state, "manifest", None)
+                if not allows_tile_downloads(getattr(manifest, "metadata", {})):
+                    raise ValueError("Incremental tile downloads are disabled for this scene")
                 tile_id = normalize_tile_id(str(payload.get("tile_id", ""))).internal
                 if is_open3dhk_download_base_url(config.MAP_DOWNLOAD_BASE_URL) and not open3dhk_tile_is_downloadable(tile_id):
                     raise ValueError(f"No Open3D HK download is available for tile {tile_id}")
