@@ -343,10 +343,12 @@ export function Preparation({
   if (job.status === "ready") return null;
   if (job.status === "failed" || job.status === "cancelled")
     return (
-      <Banner
-        status={job.status === "failed" ? "error" : "info"}
-        title={job.message}
-      />
+      <div role={job.status === "failed" ? "alert" : "status"}>
+        <Banner
+          status={job.status === "failed" ? "error" : "info"}
+          title={job.message}
+        />
+      </div>
     );
   return (
     <section className="oat-world-group" aria-label="Scene preparation">

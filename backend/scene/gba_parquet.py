@@ -12,6 +12,7 @@ import json
 import math
 from pathlib import Path
 import re
+from urllib.error import HTTPError, URLError
 import urllib.request
 
 from backend.scene.gba_source import (
@@ -25,7 +26,9 @@ DATA_ROOT = "https://data.source.coop/tge-labs/globalbuildingatlas-lod1"
 MAX_INDEX = 8 * 1024**2
 MAX_RANGE = 8 * 1024**2
 MAX_DOWNLOAD = 256 * 1024**2
-RETRY = "Review again or choose Full download."
+SOURCE_CHANGED = "Building data changed. Review the area again before preparing it."
+RANGES_UNAVAILABLE = "On-demand ranges are unavailable. Try later or choose Full download."
+NETWORK_ERROR = "Could not reach the building data service. Check your connection and retry."
 BBOX = ("xmin", "ymin", "xmax", "ymax")
 
 
@@ -71,18 +74,31 @@ def _fetch(tile_id: str, length: int, *, start: int | None = None, version: Vers
             etag = response.headers.get("ETag", "")
             if (response.status != 206 or not match or not re.fullmatch(r'"[!-~]+"', etag)
                     or response.headers.get("Content-Encoding", "identity") != "identity"):
-                raise GbaSourceError(f"On-demand ranges unavailable for {tile_id}. {RETRY}")
+                raise GbaSourceError(RANGES_UNAVAILABLE)
             first, last, size = map(int, match.groups())
             current = Version(size, etag)
-            if (first != (size - length if start is None else start) or last != first + length - 1
-                    or last >= size or (version and version != current)):
-                raise GbaSourceError(f"Source range or version changed. {RETRY}")
+            if version and version != current:
+                raise GbaSourceError(SOURCE_CHANGED)
+            if first != (size - length if start is None else start) or last != first + length - 1 or last >= size:
+                raise GbaSourceError("Unexpected data range. Review the area again.")
             data = response.read(length + 1)
             if len(data) != length:
-                raise GbaSourceError(f"Incomplete on-demand data. {RETRY}")
+                raise GbaSourceError("Download interrupted. Check your connection and retry.")
             return data, current
+    except HTTPError as exc:
+        exc.close()
+        if version and exc.code in (412, 416):
+            raise GbaSourceError(SOURCE_CHANGED) from exc
+        if exc.code in (404, 410):
+            raise GbaSourceError(f"No on-demand tile for {tile_id}. Change the area or choose Full download.") from exc
+        if exc.code == 429:
+            raise GbaSourceError("Too many requests. Wait a moment and retry.") from exc
+        raise GbaSourceError(f"Building data service unavailable (HTTP {exc.code}). Try again later.") from exc
     except (OSError, HTTPException) as exc:
-        raise GbaSourceError(f"Cannot read on-demand tile {tile_id}. {RETRY}") from exc
+        cause = exc.reason if isinstance(exc, URLError) else exc
+        if isinstance(cause, TimeoutError):
+            raise GbaSourceError("Building download timed out. Check your connection and retry.") from exc
+        raise GbaSourceError(NETWORK_ERROR) from exc
 
 
 def _metadata(footer: bytes):
@@ -136,19 +152,19 @@ def review_tiles(selection: GbaSelection) -> tuple[ParquetTile, ...]:
         import pyarrow.parquet  # noqa: F401
         import shapely  # noqa: F401
     except (ImportError, OSError) as exc:
-        raise GbaSourceError("Install PyArrow and Shapely from requirements.txt or choose Full download.") from exc
+        raise GbaSourceError("Install PyArrow and Shapely from requirements.txt and retry.") from exc
     box = (selection.west, selection.south, selection.east, selection.north)
 
     def review(tile_id):
         trailer, version = _fetch(tile_id, 8)
         size = int.from_bytes(trailer[:4], "little") + 8
         if trailer[4:] != b"PAR1" or not 8 < size <= min(MAX_INDEX, version.size - 4):
-            raise GbaSourceError(f"Unsupported on-demand index. {RETRY}")
+            raise GbaSourceError("Unsupported on-demand index. Try another area or Full download.")
         footer, _ = _fetch(tile_id, size, version=version)
         try:
             blocks = _blocks(_metadata(footer), box, version.size - size)
         except (ValueError, KeyError, TypeError, OSError, OverflowError) as exc:
-            raise GbaSourceError(f"Invalid on-demand index for {tile_id}. {RETRY}") from exc
+            raise GbaSourceError(f"Invalid on-demand index for {tile_id}. Try another area or Full download.") from exc
         return ParquetTile(tile_id, version, footer, blocks)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -193,22 +209,30 @@ def _rows(tile: ParquetTile, selection: GbaSelection, progress_cb):
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
 
-    metadata = _metadata(tile.footer)
+    message = f"Invalid on-demand building data for {tile.tile_id}. Try another area or Full download."
+    try:
+        metadata = _metadata(tile.footer)
+    except (ValueError, TypeError, OSError, OverflowError) as exc:
+        raise GbaSourceError(message) from exc
     box = (selection.east, selection.north, selection.west, selection.south)
     for block in tile.blocks:
+        # Keep download, cancellation and disk-space errors out of the decoder.
         progress_cb(0)
         data, _ = _fetch(tile.tile_id, block.stop - block.start, start=block.start, version=tile.version)
         progress_cb(len(data))
         window = _Window(tile.version.size, block.start, data)
-        with pq.ParquetFile(window, metadata=metadata, pre_buffer=False) as reader:
-            for index in block.groups:
-                table = reader.read_row_group(index, use_threads=False)
-                # Include overhanging buildings without clipping their rings.
-                mask = True
-                for name, limit in zip(BBOX, box):
-                    compare = pc.less_equal if name.endswith("min") else pc.greater_equal
-                    mask = pc.and_(mask, compare(pc.struct_field(table["bbox"], name), limit))
-                yield from table.filter(mask).to_pylist()
+        try:
+            with pq.ParquetFile(window, metadata=metadata, pre_buffer=False) as reader:
+                for index in block.groups:
+                    table = reader.read_row_group(index, use_threads=False)
+                    # Include overhanging buildings without clipping their rings.
+                    mask = True
+                    for name, limit in zip(BBOX, box):
+                        compare = pc.less_equal if name.endswith("min") else pc.greater_equal
+                        mask = pc.and_(mask, compare(pc.struct_field(table["bbox"], name), limit))
+                    yield from table.filter(mask).to_pylist()
+        except (KeyError, ValueError, TypeError, OSError, OverflowError) as exc:
+            raise GbaSourceError(message) from exc
 
 
 def _geometry(data: bytes):
@@ -245,10 +269,10 @@ def merge_parquet(
         progress_cb(received / total, f"Reading buildings · {received / 1024**2:.1f} of {total / 1024**2:.1f} MiB")
 
     for tile in tiles:
-        try:
-            for row in _rows(tile, selection, report):
-                if len(features) % 1000 == 0:
-                    report(0)
+        for row in _rows(tile, selection, report):
+            if len(features) % 1000 == 0:
+                report(0)
+            try:
                 props = {k: str(row[k]) for k in ("source", "id", "region")}
                 # The conversion reuses IDs (e.g. thousands of 3dglobfp records
                 # with id=0 in Shenzhen). Only deduplicate identical footprints.
@@ -269,8 +293,10 @@ def merge_parquet(
                 props.update(tile=tile.tile_id, height=height, var=variance)
                 sources[props["source"]] += 1
                 features.append({"type": "Feature", "properties": props, "geometry": _geometry(row["geometry"])})
-        except (KeyError, ValueError, TypeError, GEOSException, OSError) as exc:
-            raise GbaSourceError(f"Invalid on-demand buildings in {tile.tile_id}. {RETRY}") from exc
+            except (KeyError, ValueError, TypeError, GEOSException, OverflowError) as exc:
+                raise GbaSourceError(
+                    f"Invalid on-demand building data for {tile.tile_id}. Try another area or Full download."
+                ) from exc
     if not features:
         raise GbaSourceError("No buildings in this area. Change the area or choose Full download.")
     return write_gba_features(

@@ -87,6 +87,13 @@ export async function explorer<T>(action = "", body?: object): Promise<T> {
           body: JSON.stringify(body),
         }
       : {}),
+  }).catch((reason: unknown) => {
+    if (reason instanceof DOMException && reason.name === "TimeoutError") {
+      throw new Error(
+        "Scene server timed out. Check My scenes before retrying.",
+      );
+    }
+    throw new Error("Cannot reach the scene server. Check your connection.");
   });
   const value = (await response.json()) as T & { error?: string };
   if (!response.ok) throw new Error(value.error ?? "Explorer request failed.");

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -30,6 +32,20 @@ from backend.scene.scene_publish import exclusive_writer
 MAX_SPAN_M = 20000
 SPACE_RESERVE = 512 * 1024**2
 ACTIVE = ("preparing", "cancelling")
+LOW_SPACE = "Not enough disk space. Free up space and retry."
+
+
+@contextmanager
+def _local_storage():
+    """Translate OS-level write failures as well as the preflight space check."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            raise ValueError(LOW_SPACE) from exc
+        if isinstance(exc, PermissionError):
+            raise ValueError("Cannot access scene storage. Check folder permissions and retry.") from exc
+        raise
 
 
 class Cancelled(Exception):
@@ -211,8 +227,9 @@ class SceneExplorer(SceneLibrary):
         finally:
             self.estimating.release()
         required = sum(size or 0 for size in sizes)
-        self.generated.mkdir(parents=True, exist_ok=True)
-        free = shutil.disk_usage(self.generated).free
+        with _local_storage():
+            self.generated.mkdir(parents=True, exist_ok=True)
+            free = shutil.disk_usage(self.generated).free
         plan = Plan(key, " ".join(label.split()) or f"{lat:.5f}, {lon:.5f}", selection, odbl,
                     tiles, cached, required, time.monotonic() + 900, parquet)
         token = uuid4().hex
@@ -229,7 +246,7 @@ class SceneExplorer(SceneLibrary):
                     free=free, enough=free >= required + SPACE_RESERVE)
 
     def prepare(self, token: str):
-        with self.lock:
+        with self.lock, _local_storage():
             plan = self.plans.get(str(token))
             if not plan or plan.expires < time.monotonic():
                 raise ValueError("Review this area again before preparing it.")
@@ -242,9 +259,10 @@ class SceneExplorer(SceneLibrary):
             if any(not cached_json_is_usable(path) for path in plan.cached):
                 raise ValueError("Local cache changed. Review this area again.")
             if shutil.disk_usage(self.generated).free < plan.required + SPACE_RESERVE:
-                raise ValueError("Insufficient disk space for this import.")
+                raise ValueError(LOW_SPACE)
             self.library.mkdir(exist_ok=True)
             self.cancelled.clear()
+            self.last_space_check = 0.0
             self.job = dict(id=uuid4().hex, key=plan.key, label=plan.label, status="preparing",
                             progress=0, message="Preparing source data")
             self.worker = threading.Thread(target=self._run, args=(plan,), daemon=True)
@@ -269,7 +287,7 @@ class SceneExplorer(SceneLibrary):
     def _progress(self, fraction, message):
         if time.monotonic() - self.last_space_check > 0.5:
             if shutil.disk_usage(self.generated).free < SPACE_RESERVE:
-                raise ValueError("Preparation stopped. Free disk space and retry.")
+                raise ValueError(LOW_SPACE)
             self.last_space_check = time.monotonic()
         with self.lock:
             if self.cancelled.is_set():
@@ -278,7 +296,8 @@ class SceneExplorer(SceneLibrary):
 
     def _run(self, plan: Plan):
         try:
-            with use_cache(self.cache), tempfile.TemporaryDirectory(dir=self.library, prefix=".building-") as tmp:
+            with (_local_storage(), use_cache(self.cache),
+                  tempfile.TemporaryDirectory(dir=self.library, prefix=".building-") as tmp):
                 root = Path(tmp) / "scene"
                 lon, lat = plan.selection.center
                 options = GeoJsonBuildOptions(

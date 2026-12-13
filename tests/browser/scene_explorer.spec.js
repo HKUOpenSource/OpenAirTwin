@@ -1,6 +1,6 @@
 import {expect, test} from "@playwright/test";
 
-async function openExplorer(page, {offline = false} = {}) {
+async function openExplorer(page, {offline = false, jobError} = {}) {
   const calls = [];
   const state = {
     version: "local",
@@ -56,7 +56,7 @@ async function openExplorer(page, {offline = false} = {}) {
     if (action === "estimate") {
       const {access} = request.postDataJSON();
       if (offline && access === "on_demand") {
-        return route.fulfill({status: 400, json: {error: "Review again or choose Full download."}});
+        return route.fulfill({status: 400, json: {error: "On-demand ranges are unavailable. Try later or choose Full download."}});
       }
       return route.fulfill({json: {
         access, index_bytes: access === "on_demand" ? 262144 : 0,
@@ -68,6 +68,7 @@ async function openExplorer(page, {offline = false} = {}) {
     }
     if (action === "prepare") {
       state.job = {key: "city", id: "abc", label: "Paris", status: "preparing", progress: 0.2, message: "Reading heights"};
+      if (jobError) state.job = {...state.job, status: "failed", message: jobError};
     }
     if (action === "cancel") {
       state.job = {...state.job, status: "cancelled", message: "Preparation cancelled"};
@@ -120,7 +121,7 @@ test("an unavailable range needs a manual switch, a new review and confirmation"
   await page.getByLabel("Longitude", {exact: true}).fill("2.35");
   const review = page.getByRole("button", {name: "Review area"});
   await review.click();
-  await expect(page.getByText("Review again or choose Full download.")).toBeVisible();
+  await expect(page.getByText("On-demand ranges are unavailable. Try later or choose Full download.")).toBeVisible();
   await page.getByRole("radio", {name: "Full download"}).click();
   await page.getByText("Include ODbL footprints").click();
   expect(calls).toHaveLength(1);
@@ -301,4 +302,17 @@ test("storage previews cache cleanup and requires explicit confirmation on mobil
   await page.getByRole("button", {name:"Back to scenes"}).click();
   await expect(page.getByRole("button", {name:"Manage Paris"})).toBeVisible();
   expect(calls).toEqual([["clear-cache", {version:"local",revision:"r1"}]]);
+});
+
+test("an on-demand disk error preserves the cause and never starts a full download", async ({page}) => {
+  const jobError = "Not enough disk space. Free up space and retry.";
+  const calls = await openExplorer(page, {jobError});
+  await page.getByLabel("Latitude", {exact: true}).fill("48.86");
+  await page.getByLabel("Longitude", {exact: true}).fill("2.35");
+  await page.getByRole("button", {name: "Review area"}).click();
+  await page.getByRole("button", {name: "Prepare scene"}).click();
+  await expect(page.getByRole("alert").filter({hasText: jobError})).toBeVisible();
+  await page.getByRole("tab", {name: "New area"}).click();
+  await expect(page.getByRole("radio", {name: "On demand"})).toBeChecked();
+  expect(calls.map(([action]) => action)).toEqual(["estimate", "prepare"]);
 });

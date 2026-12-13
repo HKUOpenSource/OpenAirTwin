@@ -1,8 +1,10 @@
 """Exercise real GeoParquet pages and the Explorer with a local HTTP range double."""
 
+import errno
 from io import BytesIO
 import json
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 
 import pyarrow as pa
 from pyarrow import parquet as pq
@@ -62,6 +64,10 @@ class Remote:
         else:
             start, end = map(int, span.split("-"))
         self.calls.append((request.full_url, start, end))
+        if isinstance(self.failure, int):
+            raise HTTPError(request.full_url, self.failure, "source error", {}, BytesIO())
+        if self.failure == "offline":
+            raise URLError("unreachable")
         response = BytesIO(self.data[start:end + (0 if self.failure == "short" else 1)])
         response.status = 206
         response.headers = {"ETag": self.etag, "Content-Range": f"bytes {start}-{end}/{size}"}
@@ -144,15 +150,28 @@ def test_cross_tile_review_and_deduplication(client):
     assert review["bytes"] == sum(end - start + 1 for _, start, end in remote.calls[4:])
 
 
-@pytest.mark.parametrize("failure", ["whole", "range", "short", "timeout", "etag"])
-def test_stale_or_unsupported_ranges_stop_without_fallback_or_publication(client, failure):
+@pytest.mark.parametrize(("failure", "message"), [
+    ("whole", "ranges are unavailable"),
+    ("range", "Unexpected data range"),
+    ("short", "Download interrupted"),
+    ("timeout", "timed out"),
+    ("offline", "Check your connection"),
+    ("etag", "Building data changed"),
+    (412, "Building data changed"),
+    (416, "Building data changed"),
+    (429, "Too many requests"),
+    (503, "Try again later"),
+    (404, "No on-demand tile"),
+])
+def test_stale_or_unsupported_ranges_stop_without_fallback_or_publication(client, failure, message):
     library, remote = client
     review = library.estimate(AREA)
     remote.failure = failure
     if failure == "etag":
         remote.etag = '"replaced"'
     result = finish(library, review)
-    assert result["status"] == "failed" and "Full download" in result["message"]
+    assert result["status"] == "failed" and message in result["message"]
+    assert ("Full download" in result["message"]) == (failure in ("whole", 404))
     assert len(remote.calls) == 3 and not (library.library / review["key"]).exists()
     assert not list(library.cache.rglob("*.geojson"))
 
@@ -193,7 +212,8 @@ def test_invalid_wkb_and_feature_limit_fail_before_merge(client, tmp_path):
         source.merge_parquet(explorer.area(AREA), library.plans[review["token"]].parquet,
                              tmp_path / "capped.geojson", 1, lambda *_: None)
     remote.data = parquet(invalid=True)
-    assert finish(library, library.estimate(AREA))["status"] == "failed"
+    result = finish(library, library.estimate(AREA))
+    assert result["status"] == "failed" and "Invalid on-demand building data" in result["message"]
     assert not list(tmp_path.rglob("*.geojson"))
 
 
@@ -202,3 +222,49 @@ def test_multipart_and_interior_rings_are_preserved_for_the_importer():
     result = source._geometry(MultiPolygon([polygon, box(3, 3, 4, 4)]).wkb)
     assert result["type"] == "MultiPolygon"
     assert [len(part) for part in result["coordinates"]] == [2, 1]
+
+
+def test_runtime_space_check_is_not_a_parquet_decoding_failure(client, monkeypatch):
+    library, remote = client
+    review = library.estimate(AREA)
+    usage = explorer.shutil.disk_usage(library.generated)
+    checks = iter([usage, usage._replace(free=0)])
+    monkeypatch.setattr(explorer.shutil, "disk_usage", lambda _: next(checks))
+    job = finish(library, review)
+    assert job["status"] == "failed" and "disk space" in job["message"]
+    assert "Full download" not in job["message"] and len(remote.calls) == 2
+    assert not (library.library / review["key"]).exists()
+
+
+def test_full_disk_while_writing_output_preserves_the_cause(client, monkeypatch):
+    library, _ = client
+    review = library.estimate(AREA)
+
+    def disk_full(*args):
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(source, "write_gba_features", disk_full)
+    job = finish(library, review)
+    assert job["status"] == "failed" and job["message"] == explorer.LOW_SPACE
+    assert not list(library.cache.rglob("*.geojson"))
+
+
+def test_progress_callback_errors_escape_unchanged(client, tmp_path):
+    library, _ = client
+    review = library.estimate(AREA)
+
+    def stop(fraction, message):
+        if fraction:
+            raise ValueError("Local progress check stopped")
+
+    with pytest.raises(ValueError, match="Local progress check stopped"):
+        source.merge_parquet(explorer.area(AREA), library.plans[review["token"]].parquet,
+                             tmp_path / "stop.geojson", 10, stop)
+
+
+def test_offline_review_does_not_suggest_larger_download(client):
+    library, remote = client
+    remote.failure = "offline"
+    with pytest.raises(ValueError, match="Check your connection") as error:
+        library.estimate(AREA)
+    assert "Full download" not in str(error.value) and not library.plans
