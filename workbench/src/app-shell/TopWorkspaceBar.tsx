@@ -12,9 +12,13 @@ import {
 } from "@astryxdesign/core/SegmentedControl";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
+import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
   Activity,
+  CircleAlert,
   Download,
+  Layers,
+  LoaderCircle,
   Map as MapIcon,
   PanelLeft,
   PanelRight,
@@ -42,6 +46,81 @@ const MODE_OPTIONS: readonly {
   { id: "deepmimo", label: "DeepMIMO" },
   { id: "radar", label: "Radar" },
 ];
+
+function BasemapControl({
+  visible,
+  status,
+}: {
+  readonly visible: boolean;
+  readonly status: ShellSnapshot["performance"]["basemapStatus"];
+}) {
+  const dispatch = useUiCommand();
+  function setVisible(checked: boolean) {
+    void dispatch({
+      name: "performance.basemap.toggle",
+      payload: { checked },
+    });
+  }
+
+  return (
+    <>
+      {visible && (status === "loading" || status === "failed") ? (
+        <div className="oat-basemap-status" role="status" data-status={status}>
+          {status === "loading" ? (
+            <>
+              <LoaderCircle size={14} aria-hidden="true" />
+              <Text type="supporting">Loading basemap…</Text>
+            </>
+          ) : (
+            <>
+              <CircleAlert size={15} aria-hidden="true" />
+              <Text type="supporting">Basemap unavailable</Text>
+              <Button
+                label="Retry"
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  void dispatch({
+                    name: "performance.basemap.retry",
+                    payload: undefined,
+                  });
+                }}
+              />
+            </>
+          )}
+        </div>
+      ) : null}
+      <div className="oat-basemap-switch">
+        <Tooltip
+          content="Show or hide the map beneath buildings"
+          placement="below"
+          hasHoverIndication={false}
+        >
+          <Switch
+            label="Basemap"
+            labelPosition="start"
+            size="sm"
+            value={visible}
+            onChange={setVisible}
+          />
+        </Tooltip>
+      </div>
+      <div className="oat-basemap-compact">
+        <IconButton
+          label="Basemap"
+          aria-pressed={visible}
+          tooltip={visible ? "Hide basemap" : "Show basemap"}
+          size="sm"
+          variant={visible ? "primary" : "ghost"}
+          icon={<Layers size={15} />}
+          onClick={() => {
+            setVisible(!visible);
+          }}
+        />
+      </div>
+    </>
+  );
+}
 
 export function TopWorkspaceBar({
   shell,
@@ -189,6 +268,14 @@ export function TopWorkspaceBar({
               }
             />
           </Popover>
+        ) : null}
+
+        {shell.performance.visible &&
+        shell.performance.basemapVisible !== null ? (
+          <BasemapControl
+            visible={shell.performance.basemapVisible}
+            status={shell.performance.basemapStatus}
+          />
         ) : null}
 
         {shell.performance.visible ? (

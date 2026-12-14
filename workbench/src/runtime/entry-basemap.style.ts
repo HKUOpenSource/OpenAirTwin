@@ -78,3 +78,59 @@ export function createEntryBasemapStyle(
   // Keep provider sources, attribution and multilingual label expressions intact.
   return { ...style, layers: style.layers.map(styleLayer) };
 }
+
+// The 3D model supplies its own buildings. Keep geographic context on the
+// ground without stretching labels, POIs or duplicate roofs across the mesh.
+export function createGroundBasemapStyle(
+  style: StyleSpecification,
+): StyleSpecification {
+  const layers: LayerSpecification[] = [];
+  for (const layer of style.layers) {
+    const source = "source-layer" in layer ? layer["source-layer"] : "";
+    if (
+      layer.type === "symbol" ||
+      layer.type === "fill-extrusion" ||
+      source === "building" ||
+      /^building(?:[_-]|$)/i.test(layer.id)
+    )
+      continue;
+    if (layer.type === "background") {
+      layers.push({ ...layer, paint: { "background-color": "#e5e8e9" } });
+    } else if (layer.type === "fill") {
+      const water = source === "water" || /water|ocean/i.test(layer.id);
+      const green =
+        source === "park" ||
+        /park|wood|grass|forest|garden|green|pitch/i.test(layer.id);
+      const color = water
+        ? "#b8d2df"
+        : green
+          ? "#d1e0d2"
+          : source === "transportation"
+            ? "#fafafa"
+            : "#e2e6e7";
+      const paint = { ...layer.paint };
+      delete paint["fill-pattern"];
+      delete paint["fill-outline-color"];
+      layers.push({
+        ...layer,
+        paint: { ...paint, "fill-color": color },
+      });
+    } else if (layer.type === "line") {
+      const road =
+        source === "transportation" || /road|bridge|tunnel/i.test(layer.id);
+      const color =
+        source === "waterway"
+          ? "#b8d2df"
+          : road && !/casing|outline|rail/i.test(layer.id)
+            ? "#fafbfb"
+            : "#c9d0d3";
+      const paint = { ...layer.paint };
+      delete paint["line-pattern"];
+      delete paint["line-gradient"];
+      layers.push({ ...layer, paint: { ...paint, "line-color": color } });
+    } else {
+      layers.push(layer);
+    }
+  }
+  return { ...style, layers };
+}

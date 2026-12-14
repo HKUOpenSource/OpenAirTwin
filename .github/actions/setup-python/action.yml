@@ -1,0 +1,14 @@
+name: Set up CI Python
+description: Select the CI interpreter and optionally cache pip downloads.
+inputs:
+  cache-files:
+    description: Requirement files used to key the pip cache, one per line.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.11"
+        cache: ${{ inputs.cache-files != '' && 'pip' || '' }}
+        cache-dependency-path: ${{ inputs.cache-files }}

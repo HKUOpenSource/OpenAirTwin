@@ -1,3 +1,4 @@
+import {isGeneratedScene} from "/js/api.js";
 import {
   ENTRY_BASEMAP_ATTRIBUTION,
   ENTRY_BASEMAP_STYLE,
@@ -80,14 +81,43 @@ function setEntrySearchQuery(query) {
 }
 
 
+function hasGeneratedSceneMetadata() {
+  return isGeneratedScene(state.entry.overview?.scene);
+}
+
 function tileIdAtLatLng(latLng) {
+  if (hasGeneratedSceneMetadata()) {
+    for (const [tileId, tileEntry] of entryMap.tilesById.entries()) {
+      if (tileEntry.latLngBounds?.contains(latLng)) {
+        return tileId;
+      }
+    }
+    return null;
+  }
+  // Preserve the bundled Hong Kong scene's HK1980 grid lookup.
   const point = latLngToHk(latLng);
   for (const [tileId, tileEntry] of entryMap.tilesById.entries()) {
-    if (pointInHkBounds(point, tileEntry.bounds)) {
+    if (tileEntry.bounds && pointInHkBounds(point, tileEntry.bounds)) {
       return tileId;
     }
   }
   return null;
+}
+
+function sceneSearchPlaceLabel() {
+  return state.entry.overview?.scene?.search_place_label || "Hong Kong";
+}
+
+function sceneLabel() {
+  return state.entry.overview?.scene?.label || "HKU Wireless Digital Twin";
+}
+
+function sceneSearchViewbox() {
+  const bounds = state.entry.overview?.latLngBounds;
+  if (!bounds?.isValid()) {
+    return entrySearchViewbox();
+  }
+  return `${bounds.getWest()},${bounds.getSouth()},${bounds.getEast()},${bounds.getNorth()}`;
 }
 
 function coverageTileCorners(coverageTile) {
@@ -100,16 +130,6 @@ function coverageTileCorners(coverageTile) {
     })
     .filter(Boolean);
   return latLngs.length >= 3 ? latLngs : null;
-}
-
-function hkBoundsFromLatLngCorners(corners) {
-  const points = corners.map((corner) => latLngToHk(corner));
-  return {
-    west: Math.min(...points.map((point) => point.east)),
-    east: Math.max(...points.map((point) => point.east)),
-    south: Math.min(...points.map((point) => point.north)),
-    north: Math.max(...points.map((point) => point.north)),
-  };
 }
 
 function tileLayerCorners(tileEntry) {
@@ -149,7 +169,7 @@ function placeResultDetail(result) {
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);
-  return parts.slice(1, 5).join(", ") || "Hong Kong";
+  return parts.slice(1, 5).join(", ") || sceneSearchPlaceLabel();
 }
 
 function placeResultMeta(result) {
@@ -253,7 +273,13 @@ function focusEntryPlaceResult(index) {
     syncEntryOverviewUi();
     setEntrySearchHint("");
   } else {
-    setEntrySearchHint("Located the place, but Open3DHK has no downloadable tile at that point.", true);
+    const placeLabel = sceneSearchPlaceLabel();
+    setEntrySearchHint(
+      placeLabel === "Hong Kong"
+        ? "Located the place, but Open3DHK has no downloadable tile at that point."
+        : `Located the place, but ${placeLabel} has no downloadable tile at that point.`,
+      true,
+    );
   }
 }
 
@@ -264,8 +290,15 @@ function buildEntryPlaceSearchUrl(query) {
   url.searchParams.set("q", query);
   url.searchParams.set("limit", String(NOMINATIM_RESULT_LIMIT));
   url.searchParams.set("addressdetails", "1");
-  url.searchParams.set("countrycodes", NOMINATIM_HK_COUNTRYCODES);
-  url.searchParams.set("viewbox", entrySearchViewbox());
+  const scene = state.entry.overview?.scene || {};
+  const countryCodes = scene.nominatim_countrycodes;
+  if (countryCodes) {
+    url.searchParams.set("countrycodes", countryCodes);
+  } else if (!isGeneratedScene(scene)) {
+    // Preserve the existing Hong Kong-only search behaviour for the bundled scene.
+    url.searchParams.set("countrycodes", NOMINATIM_HK_COUNTRYCODES);
+  }
+  url.searchParams.set("viewbox", sceneSearchViewbox());
   url.searchParams.set("bounded", "1");
   url.searchParams.set("accept-language", "en");
   return url;
@@ -273,8 +306,9 @@ function buildEntryPlaceSearchUrl(query) {
 
 async function runEntryPlaceSearch() {
   const query = String(state.entry.search.query || "").trim();
+  const placeLabel = sceneSearchPlaceLabel();
   if (!query) {
-    setEntrySearchHint("Enter a Hong Kong place name, for example HKU or Central.", true);
+    setEntrySearchHint(`Enter a ${placeLabel} place name, for example a landmark or district.`, true);
     clearEntryPlaceResults();
     return;
   }
@@ -289,7 +323,7 @@ async function runEntryPlaceSearch() {
   state.entry.search.lastRequestAt = now;
   state.entry.search.inFlight = true;
   syncEntryOverviewUi();
-  setEntrySearchHint(`Searching Hong Kong for "${query}"...`);
+  setEntrySearchHint(`Searching ${placeLabel} for "${query}"...`);
   clearEntryPlaceResults();
 
   try {
@@ -307,7 +341,7 @@ async function runEntryPlaceSearch() {
       : [];
 
     if (!usableResults.length) {
-      setEntrySearchHint(`No Hong Kong place found for "${query}".`, true);
+      setEntrySearchHint(`No ${placeLabel} place found for "${query}".`, true);
       return;
     }
 
@@ -324,6 +358,7 @@ function buildEntryOverview(manifest, coverage = null) {
   const tileById = new Map();
   const coverageById = new Map();
   const grouped = new Map();
+  const scene = manifest?.scene && typeof manifest.scene === "object" ? manifest.scene : {};
 
   for (const tile of coverage?.tiles || []) {
     if (!tile?.id || !Array.isArray(tile.wgs84_corners)) {
@@ -334,21 +369,18 @@ function buildEntryOverview(manifest, coverage = null) {
 
   for (const tile of manifest.tiles) {
     const parsed = parseTileId(tile.id);
-    if (!parsed) {
-      continue;
-    }
-
     tileById.set(tile.id, tile);
-    const existing = grouped.get(parsed.regionKey) || {
-      regionKey: parsed.regionKey,
-      label: formatRegionLabel(parsed.regionKey),
+    const regionKey = parsed?.regionKey || scene.scene_id || "scene";
+    const existing = grouped.get(regionKey) || {
+      regionKey,
+      label: parsed ? formatRegionLabel(parsed.regionKey) : (scene.label || "Scene"),
       tileCount: 0,
       meshCount: 0,
     };
 
     existing.tileCount += 1;
     existing.meshCount += tile.mesh_count;
-    grouped.set(parsed.regionKey, existing);
+    grouped.set(regionKey, existing);
   }
 
   const availableTileIds = [...tileById.keys()].sort(compareTileIds);
@@ -362,12 +394,36 @@ function buildEntryOverview(manifest, coverage = null) {
     return right.tileCount - left.tileCount;
   });
 
+  // Only generated scenes use coverage-derived bounds for the initial view.
+  // The bundled Hong Kong scene keeps its existing HK1980 model bounds.
+  let latLngBounds = null;
+  if (isGeneratedScene(scene) && window.L?.latLngBounds) {
+    const corners = [];
+    for (const tile of coverageById.values()) {
+      for (const corner of tile.wgs84_corners) {
+        const lon = Number(corner?.[0]);
+        const lat = Number(corner?.[1]);
+        if (Number.isFinite(lon) && Number.isFinite(lat)) {
+          corners.push([lat, lon]);
+        }
+      }
+    }
+    if (corners.length >= 2) {
+      latLngBounds = window.L.latLngBounds(corners);
+      if (!latLngBounds.isValid()) {
+        latLngBounds = null;
+      }
+    }
+  }
+
   return {
     tileById,
     coverageById,
     availableTileIds,
     regions,
     primaryRegion: regions[0] || null,
+    latLngBounds,
+    scene,
   };
 }
 function enableEntryMapFallback(reason = "tile unavailable") {
@@ -387,13 +443,21 @@ function enableEntryMapFallback(reason = "tile unavailable") {
   console.info(`Entry map using local fallback basemap: ${reason}`);
 }
 
+function entryMapFitBounds() {
+  const bounds = state.entry.overview?.latLngBounds;
+  if (bounds?.isValid()) {
+    return bounds;
+  }
+  return latLngBoundsFromHk(entryModelBounds());
+}
+
 function fitEntryMapToView() {
   if (!state.entry.visible || !entryMap.initialized || !entryMap.map) {
     return;
   }
 
   entryMap.map.invalidateSize();
-  entryMap.map.fitBounds(latLngBoundsFromHk(entryModelBounds()), {
+  entryMap.map.fitBounds(entryMapFitBounds(), {
     animate: false,
     padding: [24, 24],
   });
@@ -405,14 +469,33 @@ function focusEntryMapTiles(tileIds) {
     return false;
   }
 
+  const generatedScene = hasGeneratedSceneMetadata();
+  const latLngBounds = generatedScene
+    ? tileIds
+      .map((tileId) => entryMap.tilesById.get(tileId)?.latLngBounds)
+      .filter((bounds) => bounds?.isValid())
+    : [];
+
+  if (latLngBounds.length) {
+    const bounds = latLngBounds.slice(1).reduce(
+      (combined, next) => combined.extend(next),
+      window.L.latLngBounds(latLngBounds[0].getSouthWest(), latLngBounds[0].getNorthEast()),
+    );
+    entryMap.map.invalidateSize();
+    entryMap.map.fitBounds(bounds, {
+      animate: true,
+      padding: [84, 84],
+      maxZoom: latLngBounds.length === 1 ? 16 : 14,
+    });
+    return true;
+  }
+
   const hkBounds = tileIds
     .map((tileId) => entryMap.tilesById.get(tileId)?.bounds)
     .filter(Boolean);
-
   if (!hkBounds.length) {
     return false;
   }
-
   const bounds = mergeHkBounds(hkBounds);
   entryMap.map.invalidateSize();
   entryMap.map.fitBounds(latLngBoundsFromHk(bounds), {
@@ -495,7 +578,7 @@ function selectEntryMapTile(tileId) {
     return;
   }
   if (!state.entry.overview?.tileById.has(tileId)) {
-    downloadEntryMapTile(tileId);
+    if (!hasGeneratedSceneMetadata()) downloadEntryMapTile(tileId);
     return;
   }
   toggleTileChecked(tileId);
@@ -606,7 +689,7 @@ function bindEntryTileLayerEvents(layerGroup) {
   });
 }
 
-function ensureEntryMap() {
+function ensureEntryMap(overview = null) {
   if (entryMap.initialized) {
     return;
   }
@@ -614,6 +697,7 @@ function ensureEntryMap() {
   assertEntryMapDeps();
   const mapHost = hosts.require("entryMapScene");
   mapHost.replaceChildren();
+  const overviewBounds = overview?.latLngBounds?.isValid() ? overview.latLngBounds : null;
 
   entryMap.map = window.L.map(mapHost, {
     zoomControl: false,
@@ -631,8 +715,13 @@ function ensureEntryMap() {
     wheelPxPerZoomLevel: 90,
     maxBoundsViscosity: 0.45,
   });
-  entryMap.map.setMaxBounds(latLngBoundsFromHk(ENTRY_MAP_GRID).pad(0.35));
-  entryMap.map.setView(entryMapCenter(), ENTRY_MAP_INITIAL_ZOOM);
+  if (overviewBounds) {
+    entryMap.map.setMaxBounds(overviewBounds.pad(0.35));
+    entryMap.map.fitBounds(overviewBounds, {animate: false, padding: [24, 24]});
+  } else {
+    entryMap.map.setMaxBounds(latLngBoundsFromHk(ENTRY_MAP_GRID).pad(0.35));
+    entryMap.map.setView(entryMapCenter(), ENTRY_MAP_INITIAL_ZOOM);
+  }
   entryMap.map.createPane("entryTilePane");
   entryMap.map.getPane("entryTilePane").style.zIndex = "650";
   entryMap.map.getPane("entryTilePane").style.pointerEvents = "auto";
@@ -646,21 +735,25 @@ function ensureEntryMap() {
   entryMap.tileLayerGroup = window.L.featureGroup().addTo(entryMap.map);
   bindEntryTileLayerEvents(entryMap.tileLayerGroup);
 
-  entryMap.fallbackLayer = window.L.imageOverlay(
-    ENTRY_MAP_IMAGE.path,
-    latLngBoundsFromHk(entryFallbackImageBounds()),
-    {
-      className: "entryFallbackImageLayer",
-      interactive: false,
-      opacity: 1,
-    },
-  );
+  const hasSceneMetadata = isGeneratedScene(overview?.scene);
+  const fallbackImage = hasSceneMetadata ? overview.scene.fallback_image : ENTRY_MAP_IMAGE.path;
+  if (fallbackImage) {
+    entryMap.fallbackLayer = window.L.imageOverlay(
+      fallbackImage,
+      overviewBounds || latLngBoundsFromHk(entryFallbackImageBounds()),
+      {
+        className: "entryFallbackImageLayer",
+        interactive: false,
+        opacity: 1,
+      },
+    );
 
-  entryMap.fallbackTimer = window.setTimeout(() => {
-    if (!entryMap.basemapReady) {
-      enableEntryMapFallback("online basemap timeout");
-    }
-  }, 15000);
+    entryMap.fallbackTimer = window.setTimeout(() => {
+      if (!entryMap.basemapReady) {
+        enableEntryMapFallback("online basemap timeout");
+      }
+    }, 15000);
+  }
   import("/@oat/runtime/entry-basemap.ts").then(({createEntryBasemap}) => {
     if (entryMap.fallbackEnabled) return;
     entryMap.tileLayer = createEntryBasemap(entryMap.map, {
@@ -690,7 +783,7 @@ function ensureEntryMap() {
 }
 
 function buildEntryMap(overview) {
-  ensureEntryMap();
+  ensureEntryMap(overview);
   entryMap.tilesById.clear();
   entryMap.hoveredTileId = null;
   entryMap.tileLayerGroup.clearLayers();
@@ -702,20 +795,28 @@ function buildEntryMap(overview) {
   for (const tileId of [...interactiveTileIds].sort(compareTileIds)) {
     const coverageTile = overview.coverageById.get(tileId);
     const corners = coverageTileCorners(coverageTile);
-    const bounds = boundsForTileId(tileId) || (corners ? hkBoundsFromLatLngCorners(corners) : null);
-    if (!bounds) {
+    const hkBounds = isGeneratedScene(overview.scene) ? null : boundsForTileId(tileId);
+    let latLngBounds = null;
+    if (hkBounds) {
+      // Keep the bundled Hong Kong scene on its existing grid bounds.
+      latLngBounds = latLngBoundsFromHk(hkBounds);
+    } else if (corners) {
+      latLngBounds = window.L.latLngBounds(corners);
+    }
+    if (!latLngBounds?.isValid()) {
       continue;
     }
     const tileEntry = {
       id: tileId,
       displayId: toDisplayTileId(tileId),
       inScene: overview.tileById.has(tileId),
-      downloadable: overview.coverageById.has(tileId),
+      downloadable: !isGeneratedScene(overview.scene) && overview.coverageById.has(tileId),
       selected: false,
       loaded: false,
       downloading: state.entry.downloadingTileIds.has(tileId),
-      bounds,
+      bounds: hkBounds,
       corners,
+      latLngBounds,
       layer: null,
     };
     tileEntry.layer = createEntryTileLayer(tileEntry);
@@ -733,6 +834,7 @@ function showEntryScreen({syncOverview = true} = {}) {
     return;
   }
   state.entry.visible = true;
+  getViewer().setBasemapAttributionVisible?.(false);
   shellStore.patch((current) => ({...current, screen: "entry"}));
   syncEntrySidebarUi();
   syncControlSidebarUi();
@@ -754,6 +856,7 @@ function showEntryScreen({syncOverview = true} = {}) {
 
 function hideEntryScreen() {
   state.entry.visible = false;
+  getViewer().setBasemapAttributionVisible?.(true);
   shellStore.patch((current) => ({...current, screen: "scene"}));
   syncControlSidebarUi();
   syncPerformanceUi();
@@ -794,7 +897,7 @@ function syncEntryOverviewUi() {
 
   for (const [tileId, tileEntry] of entryMap.tilesById.entries()) {
     const inScene = overview.tileById.has(tileId);
-    const downloadable = overview.coverageById.has(tileId);
+    const downloadable = !isGeneratedScene(overview.scene) && overview.coverageById.has(tileId);
     const selected = selectedSet.has(tileId);
     const isLoaded = loadedSet.has(tileId);
     const downloading = state.entry.downloadingTileIds.has(tileId);
@@ -943,7 +1046,7 @@ function renderEntryOverview() {
     return;
   }
 
-  patchEntry((entry) => ({...entry, mapTitle: "HKU Wireless Digital Twin"}));
+  patchEntry((entry) => ({...entry, mapTitle: sceneLabel()}));
 
   buildEntryMap(overview);
   syncEntryOverviewUi();

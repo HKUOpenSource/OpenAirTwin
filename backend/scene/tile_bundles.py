@@ -59,10 +59,12 @@ class TileBundleRecord:
     cache_key: str | None = None
     compressed_size_bytes: int | None = None
     compressed_cache_exists: bool = False
+    tile_ids: tuple[str, ...] = ()
 
     def to_api_dict(self) -> dict:
         return {
             "bundle_id": self.bundle_id,
+            **({"tile_ids": list(self.tile_ids)} if self.tile_ids else {}),
             "path": self.relative_path,
             "asset_format": "glb",
             "tile": self.tile,
@@ -96,18 +98,21 @@ class _PlyHeader:
 
 
 def build_tile_bundle_records(meshes: list[object], scene_root: Path | None = None) -> list[TileBundleRecord]:
-    grouped: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    grouped: dict[tuple[str, str, str, tuple[str, ...]], list[str]] = defaultdict(list)
     for mesh in meshes:
-        grouped[(mesh.tile, mesh.category, mesh.bsdf_id)].append(mesh.relative_path)
+        grouped[(mesh.tile, mesh.category, mesh.bsdf_id, getattr(mesh, "tile_ids", ()))].append(mesh.relative_path)
 
     bundles: list[TileBundleRecord] = []
-    for tile, category, bsdf_id in sorted(grouped):
-        mesh_paths = tuple(sorted(grouped[(tile, category, bsdf_id)]))
+    for tile, category, bsdf_id, members in sorted(grouped):
+        mesh_paths = tuple(sorted(grouped[(tile, category, bsdf_id, members)]))
+        suffix = ""
+        if members:
+            suffix = "__" + hashlib.sha256(json.dumps(members).encode()).hexdigest()[:16]
         if not mesh_paths:
             continue
         relative_path = (
             f"cache/render_bundles/{_safe_path_component(tile)}/"
-            f"{_safe_path_component(category)}__{_safe_path_component(bsdf_id)}.glb"
+            f"{_safe_path_component(category)}__{_safe_path_component(bsdf_id)}{suffix}.glb"
         )
         bundle_path = None if scene_root is None else scene_root / relative_path
         cache_exists = bool(bundle_path is not None and bundle_path.is_file())
@@ -118,7 +123,8 @@ def build_tile_bundle_records(meshes: list[object], scene_root: Path | None = No
         if cache_exists and bundle_path is not None:
             size_bytes = bundle_path.stat().st_size
             cache_key = bundle_source_cache_key(scene_root, TileBundleRecord(
-                bundle_id=f"{tile}__{category}__{bsdf_id}",
+                bundle_id=f"{tile}__{category}__{bsdf_id}{suffix}",
+                tile_ids=members,
                 relative_path=relative_path,
                 tile=tile,
                 category=category,
@@ -136,7 +142,8 @@ def build_tile_bundle_records(meshes: list[object], scene_root: Path | None = No
             compressed_size_bytes = compressed_path.stat().st_size if compressed_cache_exists else None
         bundles.append(
             TileBundleRecord(
-                bundle_id=f"{tile}__{category}__{bsdf_id}",
+                bundle_id=f"{tile}__{category}__{bsdf_id}{suffix}",
+                tile_ids=members,
                 relative_path=relative_path,
                 tile=tile,
                 category=category,
@@ -212,7 +219,8 @@ def build_all_tile_bundles(
     selected = [
         bundle
         for bundle in bundles
-        if (tile_ids is None or bundle.tile in tile_ids) and (bundle_ids is None or bundle.bundle_id in bundle_ids)
+        if (tile_ids is None or tile_ids.intersection(bundle.tile_ids or (bundle.tile,)))
+        and (bundle_ids is None or bundle.bundle_id in bundle_ids)
     ]
     return [
         ensure_tile_bundle(

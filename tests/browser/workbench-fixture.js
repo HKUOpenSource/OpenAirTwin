@@ -386,6 +386,9 @@ async function openDeterministicApp(page) {
   await page.route("**/api/scene/manifest", (route) =>
     route.fulfill({ json: FIXTURE_MANIFEST }),
   );
+  await page.route("**/api/scene/coverage", (route) =>
+    route.fulfill({ json: { scene_id: "browser_fixture", tile_count: 0, tiles: [] } }),
+  );
   await page.route("**/assets/open3dhk_tile_coverage.json", (route) =>
     route.fulfill({ json: { tile_count: 0, tiles: [] } }),
   );

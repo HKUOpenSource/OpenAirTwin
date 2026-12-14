@@ -75,6 +75,49 @@ matrix, and derivative-file hashes. OpenAirTwin redistributes normalized visual
 GLB files and simplified Radar PLY derivatives under the same attribution terms,
 and the asset release gate records that approval.
 
+## GlobalBuildingAtlas (GBA)
+
+OpenAirTwin uses [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas)
+footprints and heights to build LoD1 scenes. OpenAirTwin's Apache-2.0
+license covers the software. Each dataset has its own license.
+
+| Dataset part | Contents | License |
+| --- | --- | --- |
+| `GBA.LoD1` (Part II) | LoD1 height index and building polygons from non-ODbL sources | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
+| `GBA.ODbLPolygon` (Part I) | Building polygons derived from ODbL sources | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| `GBA.Height` | Raster height maps | CC BY-NC 4.0 |
+
+CC BY-NC 4.0 permits sharing and adaptation for **non-commercial** purposes
+with attribution. Commercial use requires separate permission. ODbL 1.0
+requires attribution and share-alike treatment of derived databases.
+Combining the two parts can create additional obligations. Review the
+source licenses before publishing, redistributing or using data commercially.
+
+### Attribution and citation
+
+> Zhu, X. X., Chen, S., Zhang, F., Shi, Y., and Wang, Y. (2025).
+> GlobalBuildingAtlas: an open global and complete dataset of building polygons,
+> heights and LoD1 3D models. *Earth System Science Data*, 17, 6647–6668.
+> <https://doi.org/10.5194/essd-17-6647-2025>
+
+For scenes, screenshots, publications and derivatives, include the
+[dataset DOI](https://doi.org/10.14459/2025mp1782307), the
+[GBA.LoD1 source page](https://huggingface.co/datasets/zhu-xlab/GBA.LoD1)
+and the applicable license notices. For imports that include Part I, also
+cite the [GBA.ODbLPolygon source page](https://huggingface.co/datasets/zhu-xlab/GBA.ODbLPolygon).
+
+- The CLI and **Full download** use the official Hugging Face distribution
+  and include Part I by default. Use `--no-odbl` or clear **Include ODbL
+  footprints** to import Part II alone.
+- **On demand** uses [Taylor Geospatial’s GeoParquet conversion on Source
+  Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1).
+  This conversion combines both parts. Cite the hosted conversion and
+  the original dataset and include both license notices.
+
+OpenAirTwin stores downloads and generated scenes locally under
+`generated/` by default. See the [GBA guide](gba-buildings.md) for
+tile identification, data access, conversion and scene loading.
+
 ## User Responsibilities
 
 Before distributing a scene, generated mesh, screenshot, dataset or derivative:

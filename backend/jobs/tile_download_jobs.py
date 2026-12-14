@@ -85,6 +85,10 @@ class TileDownloadJobManager:
         thread.start()
         return job
 
+    def has_active_jobs(self) -> bool:
+        with self._lock:
+            return self._active_job_id is not None
+
     def get_job(self, job_id: str) -> TileDownloadJob | None:
         with self._lock:
             return self._jobs.get(job_id)

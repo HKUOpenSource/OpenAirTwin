@@ -44,6 +44,13 @@ function createViewerStub() {
     setLightweightMaterials() {},
     setPerformanceMode() {},
     async syncBundles() {},
+    async setBasemapSelection() { return false; },
+    clearBasemap() {},
+    setBasemapVisible() {},
+    setBasemapAttributionVisible() {},
+    getBasemapStatus() { return "idle"; },
+    retryBasemap() {},
+    getBasemapActive() { return false; },
     resetView() {},
     pickOnSurface() { return null; },
   };
@@ -116,6 +123,7 @@ export const state = {
   performance: {
     mode: DEFAULT_PERFORMANCE_MODE,
     lightweightMaterials: true,
+    basemapVisible: null, // null for scenes without a flat map underlay
     dockExpanded: false,
     categories: [],
     categoryVisibility: new Map(),

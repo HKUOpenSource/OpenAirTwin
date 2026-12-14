@@ -61,8 +61,11 @@ support.
 
 ## Security and dependency review
 
-- [ ] Run `pip-audit` against `requirements.txt` and `npm audit` against all
-  three lockfiles. High or Critical findings block the release.
+- [ ] Install `requirements-audit.txt` in an isolated environment and run
+  `python -m pip_audit --requirement requirements.txt`. Run
+  `npm audit --package-lock-only --include=dev --audit-level=high` in
+  `workbench/`, `website/` and `tests/browser/`. High or Critical findings
+  block the release.
 - [ ] Run `python3 tools/audit_release_dependencies.py` and confirm every
   runtime and vendored browser dependency has an approved license.
 - [ ] Confirm unknown licenses and unapproved strong-copyleft dependencies are

@@ -52,6 +52,13 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn(f"releases/tag/v{EXPECTED_VERSION}", readme)
         self.assertIn("[`CITATION.cff`](CITATION.cff)", readme)
 
+    def test_ci_release_paths_follow_one_version(self) -> None:
+        workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn(f"OAT_RELEASE_VERSION: {EXPECTED_VERSION}", workflow)
+        self.assertEqual(workflow.count(EXPECTED_VERSION), 1)
+        self.assertIn('openairtwin-${OAT_RELEASE_VERSION}.tar.gz', workflow)
+        self.assertEqual(workflow.count("name: openairtwin-${{ env.OAT_RELEASE_VERSION }}-${{ github.sha }}"), 2)
+
     def test_browser_contract_job_uses_prebuilt_workbench_artifact(self) -> None:
         workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         browser_job = workflow.split("\n  browser-contracts:\n", 1)[1].split(

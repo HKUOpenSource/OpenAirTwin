@@ -387,7 +387,8 @@ class FrontendRegressionTests(unittest.TestCase):
 
         self.assertIn("export function getOpen3dHkTileCoverage()", api_source)
         self.assertIn("const [rtCapabilities, manifest, coverage] = await Promise.all([", app_source)
-        self.assertIn("getOpen3dHkTileCoverage(),", app_source)
+        self.assertIn("loadCoverage(manifestRequest)", app_source)
+        self.assertIn("!isGeneratedScene(manifest.scene) && !coverage", app_source)
         self.assertIn("state.entry.coverage = coverage;", app_source)
         self.assertIn("buildEntryOverview(state.manifest, state.entry.coverage)", app_source)
         self.assertIn("const coverageById = new Map();", source)
@@ -755,6 +756,31 @@ class FrontendRegressionTests(unittest.TestCase):
         self.assertIn('title: "Exporting DeepMIMO Dataset"', source)
         self.assertIn("renderDeepMimoRoi(bounds, visualZ = 0)", viewer_source)
         self.assertIn("clearDeepMimoRoi()", viewer_source)
+
+    def test_3d_basemap_and_generated_scene_coverage_are_wired(self) -> None:
+        viewer_source = read_static_js("viewer.js")
+        basemap_source = read_static_js("viewer/basemap.js")
+        controller_source = read_static_js("controllers/scene_loader_controller.js")
+        entry_map_source = read_static_js("entry_map.js")
+        api_source = read_static_js("api.js")
+        app_source = read_frontend_js_modules()
+
+        options = re.search(r"new ViewerBasemap\(\{([^}]+)\}\)", viewer_source)
+        self.assertIsNotNone(options)
+        self.assertIn("scene: this.scene", options[1])
+        self.assertIn("renderer: this.renderer", options[1])
+        self.assertIn('appearance: this.atlas ? "ground" : "original"', options[1])
+        self.assertIn("contacts: this.contacts", options[1])
+        self.assertIn("this.contacts?.apply(material);", basemap_source)
+        self.assertIn("this.scene.add(this.group);", basemap_source)
+        self.assertIn('this.group.name = "viewer-basemap";', basemap_source)
+        self.assertIn("mesh.userData.viewerBasemap = true;", basemap_source)
+        self.assertNotIn("modelGroup.add", basemap_source)
+        self.assertIn("setBasemapSelection?.(", controller_source)
+        self.assertIn("setBasemapAttributionVisible?.(true)", entry_map_source)
+        self.assertIn('requestJson("/api/scene/coverage"', api_source)
+        self.assertIn("default_tile_ids", app_source)
+        self.assertIn("manifest.scene?.default_tile_ids", app_source)
 
 
 if __name__ == "__main__":

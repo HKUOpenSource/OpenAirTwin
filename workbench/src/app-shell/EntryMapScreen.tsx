@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ClickableCard } from "@astryxdesign/core/ClickableCard";
@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   Crosshair,
   Home,
+  Globe2,
   Minus,
   Plus,
   Search,
@@ -22,6 +23,8 @@ import { useUiCommand } from "../app/use-ui-command.ts";
 import type { ImperativeHostRegistry } from "../runtime/host-registry.ts";
 import type { ShellSnapshot } from "../runtime/workbench-store.ts";
 
+const SceneExplorer = lazy(() => import("./SceneExplorer.tsx"));
+
 export function EntryMapScreen({
   shell,
   hosts,
@@ -30,6 +33,10 @@ export function EntryMapScreen({
   readonly hosts: ImperativeHostRegistry;
 }) {
   const dispatch = useUiCommand();
+  const [explorer, setExplorer] = useState<"initial" | "open" | "closed">(
+    "initial",
+  );
+  const [task, setTask] = useState("");
   const viewportRef = useRef<HTMLDivElement>(null);
   const figureRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -122,6 +129,15 @@ export function EntryMapScreen({
                 src="/assets/openairtwin_logo.png"
                 alt="OpenAirTwin"
               />
+              <Button
+                label={task ? "World · " + task : "Explore world"}
+                size="sm"
+                variant="secondary"
+                icon={<Globe2 size={14} />}
+                onClick={() => {
+                  setExplorer("open");
+                }}
+              />
               <IconButton
                 label="Collapse search sidebar"
                 tooltip="Collapse"
@@ -146,7 +162,7 @@ export function EntryMapScreen({
                   type="search"
                   size="sm"
                   width="100%"
-                  placeholder="Search Hong Kong places..."
+                  placeholder="Search places..."
                   value={entry.searchQuery}
                   hasClear
                   onChange={(value) => {
@@ -220,6 +236,18 @@ export function EntryMapScreen({
           </>
         )}
       </aside>
+
+      {explorer !== "initial" ? (
+        <Suspense fallback={null}>
+          <SceneExplorer
+            open={explorer === "open" && !hidden}
+            close={() => {
+              setExplorer("closed");
+            }}
+            report={setTask}
+          />
+        </Suspense>
+      ) : null}
 
       {/* Top-Right Map Controls */}
       <div className="oat-entry-toolbar" role="toolbar" aria-label="Map tools">

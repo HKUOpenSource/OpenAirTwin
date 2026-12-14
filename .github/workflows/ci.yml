@@ -13,7 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A code-only push must not cancel an earlier tutorial publication.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -27,6 +28,7 @@ jobs:
     outputs:
       full: ${{ steps.scope.outputs.full }}
       tutorial: ${{ steps.scope.outputs.tutorial }}
+      pages: ${{ steps.scope.outputs.pages }}
       runtime: ${{ steps.scope.outputs.runtime }}
       audit: ${{ steps.scope.outputs.audit }}
       release: ${{ steps.scope.outputs.release }}
@@ -38,6 +40,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: python3 tools/ci_scope.py
 
   workbench:
@@ -47,19 +50,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Setup Node.js 22.13.0
-        uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-node
         with:
-          node-version: 22.13.0
-          cache: npm
-          cache-dependency-path: workbench/package-lock.json
-
-      - name: Setup npm 11.9.0
-        run: npm install --global npm@11.9.0
+          lockfiles: workbench/package-lock.json
 
       - name: Install Workbench dependencies
         working-directory: workbench
-        run: npm ci
+        run: npm ci --no-audit
 
       - name: Run TypeScript, lint and formatting gates
         working-directory: workbench
@@ -96,12 +93,9 @@ jobs:
           name: openairtwin-workbench-${{ github.sha }}
           path: backend/static/workbench
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-python
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements-test.txt
+          cache-files: requirements-test.txt
 
       - name: Install test dependencies
         run: python -m pip install --requirement requirements-test.txt
@@ -121,34 +115,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-python
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements-test.txt
+          cache-files: |
+            requirements-audit.txt
+            requirements.txt
 
-      - name: Install audit dependencies
-        run: python -m pip install --requirement requirements-test.txt
+      - name: Install audit tooling
+        run: python -m pip install --requirement requirements-audit.txt
 
-      - name: Setup Node.js 22.13.0
-        uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-node
         with:
-          node-version: 22.13.0
-          cache: npm
-          cache-dependency-path: |
+          lockfiles: |
             workbench/package-lock.json
             website/package-lock.json
             tests/browser/package-lock.json
-
-      - name: Setup npm 11.9.0
-        run: npm install --global npm@11.9.0
-
-      - name: Install all npm workspaces
-        run: |
-          npm --prefix workbench ci
-          npm --prefix website ci
-          npm --prefix tests/browser ci
 
       - name: Audit Python runtime dependencies
         run: |
@@ -156,12 +137,18 @@ jobs:
           python -m pip_audit --requirement requirements.txt --format json --output dist/audit/python.json
 
       - name: Audit npm lockfiles
+        if: ${{ !cancelled() }}
         run: |
-          npm --prefix workbench audit --audit-level=high --json > dist/audit/workbench-npm.json
-          npm --prefix website audit --audit-level=high --json > dist/audit/website-npm.json
-          npm --prefix tests/browser audit --audit-level=high --json > dist/audit/browser-npm.json
+          mkdir -p dist/audit
+          status=0
+          for project in workbench website tests/browser; do
+            npm --prefix "$project" audit --package-lock-only --include=dev --audit-level=high --json \
+              > "dist/audit/${project##*/}-npm.json" || status=1
+          done
+          exit "$status"
 
       - name: Audit licenses and vendored runtime libraries
+        if: ${{ !cancelled() }}
         run: python tools/audit_release_dependencies.py --report dist/audit/dependencies.json
 
       - name: Upload audit reports
@@ -193,15 +180,14 @@ jobs:
           name: openairtwin-workbench-${{ github.sha }}
           path: backend/static/workbench
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-python
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements.txt
+          cache-files: |
+            requirements.txt
+            requirements-test.txt
 
-      - name: Install runtime dependencies
-        run: python -m pip install --requirement requirements.txt
+      - name: Install runtime dependencies and the pinned pytest runner
+        run: python -m pip install --requirement requirements.txt --constraint requirements-test.txt pytest
 
       - name: Prepare runtime caches
         run: mkdir -p "$RUNNER_TEMP/matplotlib"
@@ -216,42 +202,33 @@ jobs:
           MPLCONFIGDIR: ${{ runner.temp }}/matplotlib
         run: python -m unittest discover -s tests -p "test_real_runtime.py" -v
 
+      - name: Verify GBA visibility, reflections and outdoor export on CPU
+        env:
+          MPLCONFIGDIR: ${{ runner.temp }}/matplotlib
+        run: >-
+          python -m pytest -v
+          tests/test_gba_geometry.py::test_courtyard_overhead_los_and_wall_occlusion_cpu
+          tests/test_gba_geometry.py::test_refinement_preserves_outdoor_los_and_facade_reflection_cpu
+          tests/test_gba_integration.py::test_cross_tile_los_and_outdoor_export_cpu
+
+  # Publishing pushes run the same checks once in the Pages build job.
   tutorial-site:
     name: Tutorial contracts and build
     needs: scope
-    if: needs.scope.outputs.tutorial == 'true'
+    if: needs.scope.outputs.tutorial == 'true' && needs.scope.outputs.pages != 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/test-tutorial
 
-      - name: Setup Node.js 22.13.0
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22.13.0
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-
-      - name: Setup npm 11.9.0
-        run: npm install --global npm@11.9.0
-
-      - name: Install tutorial dependencies
-        working-directory: website
-        run: npm ci
-
-      - name: Test and build the tutorial
-        working-directory: website
-        run: npm test && npm run build
-
-      - name: Install browser dependencies and Chromium
-        working-directory: tests/browser
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-
-      - name: Run interactive tutorial contracts against the production build
-        working-directory: tests/browser
-        run: npm run test:tutorial-site
+  publish-tutorial:
+    needs: scope
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.scope.outputs.pages == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
 
   browser-contracts:
     name: Browser feature contracts
@@ -267,33 +244,17 @@ jobs:
           name: openairtwin-workbench-${{ github.sha }}
           path: backend/static/workbench
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v6
+      - uses: ./.github/actions/setup-python
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements-test.txt
+          cache-files: requirements-test.txt
 
       - name: Install backend test dependencies
         run: python -m pip install --requirement requirements-test.txt
 
-      - name: Setup Node.js 22.13.0
-        uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-node
         with:
-          node-version: 22.13.0
-          cache: npm
-          cache-dependency-path: tests/browser/package-lock.json
-
-      - name: Setup npm 11.9.0
-        run: npm install --global npm@11.9.0
-
-      - name: Install browser dependencies
-        working-directory: tests/browser
-        run: npm ci
-
-      - name: Install Chromium
-        working-directory: tests/browser
-        run: npx playwright install --with-deps chromium
+          lockfiles: tests/browser/package-lock.json
+          browser: "true"
 
       - name: Run deterministic browser contracts
         working-directory: tests/browser
@@ -316,10 +277,7 @@ jobs:
           name: openairtwin-workbench-${{ github.sha }}
           path: backend/static/workbench
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
+      - uses: ./.github/actions/setup-python
 
       - name: Build the first release archive
         run: >-
@@ -338,18 +296,18 @@ jobs:
       - name: Verify byte-for-byte reproducibility
         run: >-
           cmp
-          dist/release-first/openairtwin-1.2.0.tar.gz
-          dist/release-second/openairtwin-1.2.0.tar.gz
+          "dist/release-first/openairtwin-${OAT_RELEASE_VERSION}.tar.gz"
+          "dist/release-second/openairtwin-${OAT_RELEASE_VERSION}.tar.gz"
 
       - name: Enforce English release content
         run: >-
           python tools/check_release_english.py
-          --archive dist/release-first/openairtwin-1.2.0.tar.gz
+          --archive "dist/release-first/openairtwin-${OAT_RELEASE_VERSION}.tar.gz"
 
       - name: Upload the release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: openairtwin-1.2.0-${{ github.sha }}
+          name: openairtwin-${{ env.OAT_RELEASE_VERSION }}-${{ github.sha }}
           path: dist/release-first
           if-no-files-found: error
           retention-days: 14
@@ -366,13 +324,10 @@ jobs:
       - name: Download the release artifact
         uses: actions/download-artifact@v5
         with:
-          name: openairtwin-1.2.0-${{ github.sha }}
+          name: openairtwin-${{ env.OAT_RELEASE_VERSION }}-${{ github.sha }}
           path: dist/release
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
+      - uses: ./.github/actions/setup-python
 
       - name: Install and smoke-test the packaged application
-        run: python tools/smoke_release_archive.py dist/release/openairtwin-1.2.0.tar.gz
+        run: python tools/smoke_release_archive.py "dist/release/openairtwin-${OAT_RELEASE_VERSION}.tar.gz"

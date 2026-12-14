@@ -1,0 +1,22 @@
+name: Build and test the tutorial
+description: Run the tutorial contracts and browser tests against website/dist.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-node
+      with:
+        lockfiles: |
+          website/package-lock.json
+          tests/browser/package-lock.json
+        browser: "true"
+    - name: Test and build the tutorial
+      shell: bash
+      working-directory: website
+      run: |
+        npm ci --no-audit
+        npm test
+        npm run build
+    - name: Verify the built site in Chromium
+      shell: bash
+      working-directory: tests/browser
+      run: npm run test:tutorial-site

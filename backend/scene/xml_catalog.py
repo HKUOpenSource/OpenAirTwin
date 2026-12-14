@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from backend.scene.scene_catalog import load_scene_metadata
 from backend.scene.tile_bundles import TileBundleRecord, build_tile_bundle_records
 from backend.scene.tile_scene_xml import load_tile_scene_xml_source, resolve_scene_filename
 
@@ -16,10 +17,12 @@ class MeshRecord:
     tile: str
     category: str
     bsdf_id: str
+    tile_ids: tuple[str, ...] = ()
 
     def to_api_dict(self) -> dict:
         return {
             "mesh_id": self.mesh_id,
+            **({"tile_ids": list(self.tile_ids)} if self.tile_ids else {}),
             "shape_id": self.shape_id,
             "path": self.relative_path,
             "tile": self.tile,
@@ -36,6 +39,7 @@ class SceneManifest:
     tiles: dict[str, dict[str, int]]
     bsdfs: dict[str, int]
     integrity: dict[str, object]
+    metadata: dict[str, object] = field(default_factory=dict)
 
     @property
     def mesh_lookup(self) -> dict[str, MeshRecord]:
@@ -46,7 +50,7 @@ class SceneManifest:
         return {bundle.bundle_id: bundle for bundle in self.bundles}
 
     def to_api_dict(self) -> dict:
-        bundle_counts = Counter(bundle.tile for bundle in self.bundles)
+        bundle_counts = Counter(tile for bundle in self.bundles for tile in (bundle.tile_ids or (bundle.tile,)))
         return {
             "scene_id": self.scene_id,
             "mesh_count": len(self.meshes),
@@ -62,6 +66,7 @@ class SceneManifest:
             ],
             "bsdfs": self.bsdfs,
             "integrity": self.integrity,
+            "scene": dict(self.metadata),
             "bundles": [bundle.to_api_dict() for bundle in self.bundles],
             "meshes": [mesh.to_api_dict() for mesh in self.meshes],
         }
@@ -75,7 +80,9 @@ def load_scene_manifest(scene_root: Path) -> SceneManifest:
     meshes: list[MeshRecord] = []
     referenced_paths: set[str] = set()
 
-    for shapes in source.shape_by_tile.values():
+    metadata = load_scene_metadata(scene_root)
+    shared = metadata.get("shared_buildings", {})
+    for owner, shapes in source.shape_by_tile.items():
         for shape in shapes:
             shape_id = shape.attrib.get("id", "")
             filename_node = shape.find('string[@name="filename"]')
@@ -97,6 +104,9 @@ def load_scene_manifest(scene_root: Path) -> SceneManifest:
             tile = parts[1]
             category = parts[2]
             bsdf_id = bsdf_node.attrib.get("id", "unknown")
+            tile_counts[owner][category] += 1
+            if owner != tile:
+                continue
             mesh_id = shape_id or PurePosixPath(relative_path).stem
 
             meshes.append(
@@ -107,9 +117,9 @@ def load_scene_manifest(scene_root: Path) -> SceneManifest:
                     tile=tile,
                     category=category,
                     bsdf_id=bsdf_id,
+                    tile_ids=tuple(shared.get(shape_id, ())),
                 )
             )
-            tile_counts[tile][category] += 1
             bsdf_counts[bsdf_id] += 1
             referenced_paths.add(relative_path)
 
@@ -129,12 +139,16 @@ def load_scene_manifest(scene_root: Path) -> SceneManifest:
     }
 
     bundles = build_tile_bundle_records(meshes, scene_root)
+    scene_id = metadata.get("scene_id")
+    if not isinstance(scene_id, str) or not scene_id:
+        scene_id = "hku_main"
 
     return SceneManifest(
-        scene_id="hku_main",
+        scene_id=scene_id,
         meshes=meshes,
         bundles=bundles,
         tiles={tile: dict(sorted(categories.items())) for tile, categories in sorted(tile_counts.items())},
         bsdfs=dict(sorted(bsdf_counts.items())),
         integrity=integrity,
+        metadata=metadata,
     )

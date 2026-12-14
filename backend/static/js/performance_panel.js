@@ -12,6 +12,42 @@ export function createPerformancePanelController(context) {
   const {state, viewerRef} = context;
   const shellStore = context.featureServices.shellUi;
   const getViewer = () => viewerRef.current;
+  let basemapKey = null;
+
+  function restoreBasemapVisibility(manifest) {
+    const scene = manifest.scene || {};
+    const supported = scene.basemap_underlay ?? scene.capabilities?.basemap_underlay
+      ?? scene.source_format === "geojson";
+    if (!supported || scene.provider === "open3dhk") return null;
+    // Managed GBA scene IDs already encode the area and source. Keep their
+    // saved settings. CLI imports can share an ID even across different cities.
+    const id = manifest.scene_id;
+    const key = manifest.scene_key;
+    const generation = scene.generation_id;
+    const managed = key === id && /^gba-[0-9a-f]{24}$/.test(id);
+    basemapKey = managed || (!key && !generation)
+      ? `openairtwin.basemap.${id}`
+      : `openairtwin.basemap.v2.${JSON.stringify([key, id, generation])}`;
+    try {
+      return localStorage.getItem(basemapKey) !== "off";
+    } catch {
+      return true;
+    }
+  }
+
+  function setBasemapVisibility(visible) {
+    if (state.performance.basemapVisible === null) return;
+    const enabled = Boolean(visible);
+    state.performance.basemapVisible = enabled;
+    getViewer().setBasemapVisible(enabled);
+    syncPerformanceUi();
+    try {
+      if (enabled) localStorage.removeItem(basemapKey);
+      else localStorage.setItem(basemapKey, "off");
+    } catch {
+      // The session preference still works when browser storage is blocked.
+    }
+  }
 
   function performanceCategoryVisible(category) {
     return state.performance.categoryVisibility.get(category) !== false;
@@ -20,6 +56,9 @@ export function createPerformancePanelController(context) {
   function applyPerformanceSettingsToViewer() {
     getViewer().setPerformanceMode(state.performance.mode);
     getViewer().setLightweightMaterials(state.performance.lightweightMaterials);
+    if (state.performance.basemapVisible !== null) {
+      getViewer().setBasemapVisible(state.performance.basemapVisible);
+    }
     for (const category of state.performance.categories) {
       getViewer().setCategoryVisible(category.name, performanceCategoryVisible(category.name));
     }
@@ -38,7 +77,7 @@ export function createPerformancePanelController(context) {
         compressedBytes: 0,
       };
       category.bundles += 1;
-      category.tiles.add(bundle.tile);
+      for (const id of bundle.tile_ids || [bundle.tile]) category.tiles.add(id);
       category.meshCount += Number(bundle.mesh_count) || 0;
       category.bytes += Number(bundle.size_bytes) || 0;
       category.compressedBytes += Number(bundle.compressed_size_bytes) || 0;
@@ -88,6 +127,7 @@ export function createPerformancePanelController(context) {
   }
 
   function populatePerformanceControls(manifest) {
+    state.performance.basemapVisible = restoreBasemapVisibility(manifest);
     state.performance.categories = buildPerformanceCategories(manifest);
     for (const category of state.performance.categories) {
       if (!state.performance.categoryVisibility.has(category.name)) {
@@ -122,6 +162,8 @@ export function createPerformancePanelController(context) {
         visible,
         mode: state.performance.mode,
         lightweightMaterials: Boolean(state.performance.lightweightMaterials),
+        basemapVisible: state.performance.basemapVisible,
+        basemapStatus: viewer.getBasemapStatus?.() ?? "idle",
         fps: fpsText,
         dpr: dprText,
         drawCalls: formatCompactCount(stats.renderCalls, 0),
@@ -137,6 +179,12 @@ export function createPerformancePanelController(context) {
   return {
     applyPerformanceSettingsToViewer,
     populatePerformanceControls,
+    setBasemapVisibility,
+    retryBasemap() {
+      if (!state.performance.basemapVisible) return;
+      getViewer().retryBasemap();
+      syncPerformanceUi();
+    },
     setCategoryVisibility,
     showAllCategories() {
       setAllCategoryVisibility(true);

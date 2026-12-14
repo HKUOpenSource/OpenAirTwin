@@ -1,4 +1,4 @@
-"""Select optional CI jobs from both sides of a pull request diff."""
+"""Select PR checks and choose a single tutorial build for master pushes."""
 
 from __future__ import annotations
 
@@ -9,18 +9,26 @@ import subprocess
 
 def select_checks(paths: list[str], *, full: bool = False) -> dict[str, bool]:
     full = full or any(
-        path.startswith(".github/workflows/")
+        path.startswith((".github/workflows/", ".github/actions/"))
         or path in {"tools/ci_scope.py", "tests/test_ci_scope.py"}
         for path in paths
     )
     checks = dict.fromkeys(("full", "tutorial", "runtime", "audit", "release"), full)
     for path in paths:
+        if path == "requirements-audit.txt":
+            checks["audit"] = True
+            continue
         if path.startswith(("website/", "docs/", "tests/browser/tutorial-site", "tests/browser/package")) or path == "README.md":
             checks["tutorial"] = True
         if (
             path.startswith(("requirements", "scene/"))
             or (path.startswith("backend/") and not path.startswith("backend/static/"))
-            or path in {"install.py", "tests/test_real_runtime.py"}
+            or path in {
+                "install.py",
+                "tests/test_real_runtime.py",
+                "tests/test_gba_geometry.py",
+                "tests/test_gba_integration.py",
+            }
         ):
             checks["runtime"] = True
         if (
@@ -37,17 +45,40 @@ def select_checks(paths: list[str], *, full: bool = False) -> dict[str, bool]:
     return checks
 
 
-def main() -> None:
-    full = os.environ["GITHUB_EVENT_NAME"] != "pull_request"
+def changed_paths(revision: str) -> list[str]:
+    # No rename detection: moves must check both the old and new paths.
+    diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision])
+    return [path.decode("utf-8") for path in diff.split(b"\0") if path]
+
+
+def workflow_checks(env: dict[str, str]) -> dict[str, bool]:
+    event = env["GITHUB_EVENT_NAME"]
     paths = []
-    if not full:
-        # No rename detection: a move must check both its old and new scope.
-        diff = subprocess.check_output([
-            "git", "diff", "--name-only", "--no-renames", "-z",
-            f"{os.environ['PR_BASE_SHA']}...{os.environ['PR_HEAD_SHA']}",
-        ])
-        paths = [path.decode("utf-8") for path in diff.split(b"\0") if path]
-    output = "".join(f"{key}={str(value).lower()}\n" for key, value in select_checks(paths, full=full).items())
+    pages = False
+    if event == "pull_request":
+        paths = changed_paths(f"{env['PR_BASE_SHA']}...{env['PR_HEAD_SHA']}")
+    elif event == "push" and env["GITHUB_REF"] == "refs/heads/master":
+        # Compare the entire push, including deletions and multi-commit merges.
+        # A new branch or force-push can have no reachable previous commit.
+        before = env["PUSH_BEFORE_SHA"]
+        if before == "0" * 40:
+            pages = True
+        elif subprocess.run(["git", "cat-file", "-e", before], capture_output=True).returncode:
+            print("::warning::Previous push is unavailable. Run Deploy tutorial site manually if needed.")
+        else:
+            paths = changed_paths(f"{before}..{env['GITHUB_SHA']}")
+            pages = any(
+                path.startswith(("website/", "docs/", ".github/actions/test-tutorial/"))
+                or path == ".github/workflows/deploy-pages.yml"
+                for path in paths
+            )
+
+    return {**select_checks(paths, full=event != "pull_request"), "pages": pages}
+
+
+def main() -> None:
+    checks = workflow_checks(dict(os.environ))
+    output = "".join(f"{key}={str(value).lower()}\n" for key, value in checks.items())
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
         stream.write(output)
     print(output, end="")

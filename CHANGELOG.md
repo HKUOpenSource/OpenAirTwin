@@ -5,10 +5,60 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ## [Unreleased]
 
+### Added
+
+- The **Global Scene Explorer** supports place search, area selection,
+  download estimates, background preparation and scene switching.
+  **On demand** retrieves matching data from Source Cooperative.
+  **Full download** caches official GlobalBuildingAtlas tiles for offline reuse.
+- **My scenes** supports search, sorting, renaming and geographic details.
+  Users can undo deletions for 30 seconds, hide or restore CLI imports,
+  check storage use and clear unused cache files.
+- The **Basemap** control shows or hides the OpenFreeMap layer in flat
+  generated scenes. The viewer saves the setting per scene and requests
+  snapshots only when the layer is visible.
+- LoD1 footprint refinement removes verified duplicates, repairs small
+  overlaps and builds stepped roofs for eligible groups. Refinement is on
+  by default. **Geometry quality** reports mesh checks, height flags and
+  reasons for unresolved overlaps.
+- `backend.tools.import_gba_buildings` caches official 5° tiles and builds
+  scenes from whole footprints that intersect the selection by bounding
+  box. The default import combines Part I (`GBA.ODbLPolygon`) and Part II
+  (`GBA.Polygon`). Use `--no-odbl` for Part II alone.
+- `backend.tools.import_geojson_buildings` converts EPSG:3857 building
+  footprints into tiled Sionna RT scenes with local east and north
+  coordinates, coverage metadata and automatic tile selection. The importer
+  validates scenes before replacement. Buildings spanning several tiles
+  load once. DeepMIMO filters receivers by footprint.
+- `GET /api/scene/coverage` provides map bounds and tile coverage.
+  `GET /api/scene/manifest` includes scene metadata.
+
 ### Changed
 
-- Updated `install.py` to verify `backend/static/workbench/` and build the production Workbench locally (`npm --prefix workbench ci && npm --prefix workbench run build`) when missing from a `git clone` checkout, with explicit Node.js/npm version checks, `--rebuild-workbench` / `--skip-workbench` flags, and `--doctor` validation while keeping prebuilt release archives Python-only and keeping the sample scene strictly optional.
-- Updated `backend/server.py` to return a clear HTTP `503` diagnostic page instead of silently falling back to unbuilt Vite source HTML when `backend/static/workbench/` is missing or fails integrity verification, and explicitly registered `.js`, `.mjs`, `.css`, `.svg`, `.json`, `.wasm`, and `.png` MIME types.
+- The viewer uses flat face normals and distinct shading for LoD1 roofs
+  and walls. **Auto** and **Quality** modes also show contact shadows.
+- CI tests GBA geometry and cross-tile propagation on CPU, audits npm
+  lockfiles directly and uses the tested tutorial build for Pages.
+- Workbench test and lint dependency updates address development advisories.
+- `install.py` verifies `backend/static/workbench/` and builds missing
+  bundles from source with npm. It checks Node.js and npm versions and
+  supports `--rebuild-workbench`, `--skip-workbench` and `--doctor`.
+  Release archives include the bundle. The sample scene is optional.
+- `backend/server.py` returns HTTP `503` with diagnostics for a missing or
+  invalid Workbench bundle. It registers MIME types for `.js`, `.mjs`,
+  `.css`, `.svg`, `.json`, `.wasm` and `.png` files.
+- The entry map uses scene metadata for coverage, default tiles, place
+  search and labels. It uses Hong Kong LoD3 defaults when metadata is absent.
+
+### Documentation
+
+- The README covers [checkout upgrades](README.md#updating-an-existing-checkout)
+  and [opening a first scene](README.md#open-your-first-area).
+- The [GBA guide](docs/gba-buildings.md) explains tile selection, imports,
+  [download sizes](docs/gba-buildings.md#shenzhen-validation) and scene
+  management. [Scene data terms](docs/data-licenses.md) cover attribution
+  and redistribution.
+
 
 ## [1.2.0] - 2026-11-22
 

@@ -256,7 +256,7 @@ export default defineConfig({
     cssMinify: true,
     modulePreload: { polyfill: false },
     chunkSizeWarningLimit: 900,
-    rollupOptions: {
+    rolldownOptions: {
       preserveEntrySignatures: "allow-extension",
       input: rollupInputs,
       output: {
@@ -294,6 +294,11 @@ export default defineConfig({
               test: (id: string) => isFeatureModule(id, featureId),
               priority: 10,
             })),
+            {
+              name: "scene-explorer",
+              test: /src[\\/]app-shell[\\/](?:SceneExplorer|WorldMap|ExplorerPanels|LibraryPanel|explorer-api)\./,
+              priority: 8,
+            },
             {
               name: "app-core",
               test: isApplicationModule,

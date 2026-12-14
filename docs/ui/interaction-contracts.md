@@ -41,6 +41,7 @@ One `app-shell` CommandBus emits the following commands. The Shell no longer reg
 | `entry.scene.enter` | Primary-button click | Clears picking and enters busy state; success opens the Viewer; failure restores state and opens the error dialog |
 | `entry.scene.open/return` | Quick bar or return button | Switches between Entry and Scene without rebuilding the loaded Viewer |
 | `results.dock.toggle` | Result-header click or keyboard activation | Preserves expanded state, reserve space, internal scrolling, and result selection |
+| `performance.basemap.toggle` | 3D toolbar switch or compact layers button | Remembers visibility per supported scene. Hides the map and attribution together and preserves loaded meshes, picking and results |
 | `performance.*` | Dock, mode, checkbox, category button, or dynamic category checkbox | Synchronizes Viewer mode; `performance.category.toggle` updates only the corresponding scene category and does not change feature state or results |
 | `dialog.*` | Primary, secondary, close, backdrop, or Escape | Preserves focus trap and returns focus to the opener; asynchronous actions cannot submit twice |
 | `loading.cancel` | Cancel click | Cancels only the current cancellable operation and clears busy and progress state before hiding |

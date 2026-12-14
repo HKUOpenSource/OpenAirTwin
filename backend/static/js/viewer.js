@@ -7,6 +7,8 @@ import {LineMaterial} from "/lib/LineMaterial.js";
 import {colorForColormap} from "/js/colormaps.js";
 import {AssetManager} from "/js/viewer/asset_manager.js";
 import {SceneLayerManager} from "/js/viewer/layer_manager.js";
+import {ViewerBasemap} from "/js/viewer/basemap.js";
+import {GroundContacts, isAtlasScene, styleAtlasBuilding} from "/js/viewer/lod1.js";
 import {PrimitiveRenderer} from "/js/viewer/primitives.js";
 
 const DEFAULT_VIEW = {
@@ -244,11 +246,16 @@ function positiveSizeBytes(value) {
 
 function bundleUrl(bundle) {
   const url = `/api/scene/bundle/${encodeURIComponent(bundle.bundle_id)}`;
-  return bundle.cache_key ? `${url}?v=${encodeURIComponent(bundle.cache_key)}` : url;
+  const query = new URLSearchParams();
+  if (bundle.cache_key) query.set("v", bundle.cache_key);
+  if (bundle.scene_token) query.set("scene", bundle.scene_token);
+  return query.size ? `${url}?${query}` : url;
 }
 
 export class Viewer {
-  constructor(canvas) {
+  constructor(canvas, sceneMetadata) {
+    this.atlas = isAtlasScene(sceneMetadata);
+    this.contacts = this.atlas ? new GroundContacts() : null;
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -295,6 +302,12 @@ export class Viewer {
     this.overlayGroup = new THREE.Group();
     this.markerGroup = new THREE.Group();
     this.scene.add(this.modelGroup);
+    this.basemap = new ViewerBasemap({
+      scene: this.scene,
+      renderer: this.renderer,
+      appearance: this.atlas ? "ground" : "original",
+      contacts: this.contacts,
+    });
     this.layers = new SceneLayerManager(this.scene);
     this.pathLayer = this.layers.create("shared", "paths");
     this.radiomapLayer = this.layers.create("radiomap", "heatmap", {order: 12});
@@ -310,7 +323,7 @@ export class Viewer {
     this.modelBounds = new THREE.Box3();
     this.modelBoundsDirty = true;
     this.deepMimoRoi = null;
-    this.tileMeshCounts = new Map();
+    this.selectedBundleTiles = null;
     this.tileBundleCounts = new Map();
     this.tileExpectedBundleCounts = new Map();
     this.meshesLoaded = 0;
@@ -378,6 +391,16 @@ export class Viewer {
     fillLight.position.set(230, 150, 160);
     const rimLight = new THREE.DirectionalLight(0xdbe5f7, 0.42);
     rimLight.position.set(180, 260, 240);
+    if (this.atlas) {
+      // A neutral sky keeps the shaded sides legible without warming the ground.
+      hemisphere.color.set(0xf4f7ff);
+      hemisphere.groundColor.set(0xc6cbd2);
+      hemisphere.intensity = 0.78;
+      keyLight.position.set(-260, 150, 360);
+      keyLight.color.set(0xfff9f0);
+      keyLight.intensity = 1.85;
+      rimLight.intensity = 0.23;
+    }
     this.scene.add(ambient, hemisphere, keyLight, fillLight, rimLight);
 
     window.addEventListener("resize", () => this.#onResize());
@@ -444,7 +467,9 @@ export class Viewer {
     if (!PERFORMANCE_MODES.has(mode)) {
       return;
     }
+    const wasFast = this.performanceMode === "fast";
     this.performanceMode = mode;
+    if (wasFast !== (mode === "fast")) this.#updateContacts();
     this.#syncRendererPixelRatio();
   }
 
@@ -474,11 +499,63 @@ export class Viewer {
         entry.object.visible = this.isCategoryVisible(category);
       }
     }
+    if (category === "BUILDING") this.contacts?.setVisible(visible);
     this.#refreshPerformanceStats();
+  }
+
+  #updateContacts() {
+    if (!this.contacts) return;
+    if (this.performanceMode === "fast") {
+      this.contacts.clear();
+      return;
+    }
+    this.contacts.bake(this.renderer, this.modelEntries.values());
+    this.contacts.setVisible(this.isCategoryVisible("BUILDING"));
   }
 
   isCategoryVisible(category) {
     return !this.hiddenCategories.has(category);
+  }
+
+  /**
+   * Update the decorative map underlay for the currently selected tiles.
+   *
+   * The basemap is retained in its own group and is never added to the model
+   * group, so ray picking, scene bounds and Sionna RT calculations ignore it.
+   */
+  async setBasemapSelection(tileIds = [], coverageTiles = [], onSettled) {
+    if (!this.basemap) {
+      return false;
+    }
+    return this.basemap.update({
+      tileIds,
+      coverageTiles,
+      onSettled,
+    });
+  }
+
+  clearBasemap() {
+    this.basemap?.clear?.();
+  }
+
+  setBasemapVisible(visible) {
+    this.basemap?.setVisible(visible);
+  }
+
+  setBasemapAttributionVisible(visible) {
+    this.basemap?.setAttributionVisible?.(Boolean(visible));
+  }
+
+  getBasemapStatus() {
+    return this.basemap?.status ?? "idle";
+  }
+
+  retryBasemap() {
+    this.basemap?.retry();
+  }
+
+  getBasemapActive() {
+    return Boolean(this.basemap?.active && this.basemap.group.visible);
   }
 
   getLoadedCategoryStats() {
@@ -498,13 +575,13 @@ export class Viewer {
         visible: this.isCategoryVisible(category),
       };
       stats.bundles += 1;
-      stats.tiles.add(entry.bundle.tile);
+      for (const id of this.#bundleTiles(entry.bundle)) stats.tiles.add(id);
       stats.faces += entry.faceCount;
       stats.vertices += entry.vertexCount;
       stats.visible = this.isCategoryVisible(category);
       if (entry.object.visible) {
         stats.visibleBundles += 1;
-        stats.visibleTiles.add(entry.bundle.tile);
+        for (const id of this.#bundleTiles(entry.bundle)) stats.visibleTiles.add(id);
         stats.visibleFaces += entry.faceCount;
         stats.visibleVertices += entry.vertexCount;
       }
@@ -609,7 +686,7 @@ export class Viewer {
         continue;
       }
       visibleBundleCount += 1;
-      visibleTiles.add(entry.bundle.tile);
+      for (const id of this.#bundleTiles(entry.bundle)) visibleTiles.add(id);
       estimatedFaces += entry.faceCount;
       estimatedVertices += entry.vertexCount;
     }
@@ -1027,14 +1104,14 @@ export class Viewer {
     };
   }
 
-  focusOnTiles(tileIds = [...this.loadedTileIds], {padding = 1.35, minDistance = 120} = {}) {
+  focusOnTiles(tileIds = [...this.loadedTileIds], {padding = 1.35, minDistance = 120, coverageTiles = []} = {}) {
     this.stopTxOrbit();
     const ids = new Set(tileIds);
     const box = new THREE.Box3();
     let hasGeometry = false;
 
     for (const entry of this.modelEntries.values()) {
-      if (!ids.has(entry.bundle.tile)) {
+      if (!this.#bundleTiles(entry.bundle).some((id) => ids.has(id))) {
         continue;
       }
       entry.object.updateWorldMatrix(true, false);
@@ -1042,7 +1119,19 @@ export class Viewer {
       hasGeometry = true;
     }
 
-    if (!hasGeometry || box.isEmpty()) {
+    // A complete building can extend well beyond the requested area.
+    // Frame the selected ground even when the decorative map is switched off.
+    const ground = new THREE.Box3();
+    for (const tile of coverageTiles) {
+      if (!ids.has(tile.id) || !tile.local_grid) continue;
+      const [x0, y0, x1, y1] = tile.local_bounds;
+      ground.expandByPoint(new THREE.Vector3(x0, y0, 0));
+      ground.expandByPoint(new THREE.Vector3(x1, y1, 0));
+    }
+    if (!ground.isEmpty()) {
+      ground.max.z = Math.max(0, box.max.z);
+      box.copy(ground);
+    } else if (!hasGeometry || box.isEmpty()) {
       return false;
     }
 
@@ -1123,7 +1212,12 @@ export class Viewer {
     return this.syncBundles(meshes, ({completed, total}) => onProgress(completed, total));
   }
 
-  async syncBundles(bundles, onProgress = () => {}) {
+  async syncBundles(bundles, onProgress = () => {}, selectedTiles = null) {
+    this.selectedBundleTiles = selectedTiles;
+    // A retained shared bundle can now satisfy a different subset of tiles.
+    this.tileBundleCounts = this.#bundleCountsByTile(
+      [...this.modelEntries.values()].map((entry) => entry.bundle),
+    );
     const desiredBundleIds = new Set(bundles.map((bundle) => bundle.bundle_id));
     this.tileExpectedBundleCounts = this.#bundleCountsByTile(bundles);
     this.#refreshLoadedTileIds();
@@ -1254,6 +1348,7 @@ export class Viewer {
       return nextState;
     };
 
+    if (total) this.contacts?.clear();
     report({
       phase: total > 0 ? "start" : "idle",
       bundle: null,
@@ -1319,6 +1414,7 @@ export class Viewer {
 
     const workerCount = Math.min(BUNDLE_LOAD_CONCURRENCY, toAdd.length);
     await Promise.all(Array.from({length: workerCount}, () => loadNextBundle()));
+    if (total) this.#updateContacts();
     if (firstLoadError) {
       throw firstLoadError;
     }
@@ -1331,13 +1427,14 @@ export class Viewer {
   }
 
   clearModels() {
+    this.contacts?.clear();
     for (const bundleId of [...this.modelEntries.keys()]) {
       this.#removeBundle(bundleId);
     }
     this.meshMaterials = [];
     this.meshesLoaded = 0;
     this.loadedTileIds.clear();
-    this.tileMeshCounts.clear();
+    this.selectedBundleTiles = null;
     this.tileBundleCounts.clear();
     this.tileExpectedBundleCounts.clear();
     this.modelEntries.clear();
@@ -1487,15 +1584,19 @@ export class Viewer {
       polygonOffsetUnits: layer.polygonOffsetUnits,
     };
 
-    if (this.lightweightMaterials) {
-      return new THREE.MeshLambertMaterial(base);
+    const material = this.lightweightMaterials
+      ? new THREE.MeshLambertMaterial(base)
+      : new THREE.MeshStandardMaterial({
+        ...base,
+        roughness: style.roughness ?? 0.88,
+        metalness: style.metalness ?? 0.0,
+      });
+    if (this.atlas && bundle.category === "BUILDING") styleAtlasBuilding(material);
+    if (this.atlas && bundle.category === "TERRAIN_TB") {
+      material.color.set("#bfcbd2");
+      this.contacts.apply(material);
     }
-
-    return new THREE.MeshStandardMaterial({
-      ...base,
-      roughness: style.roughness ?? 0.88,
-      metalness: style.metalness ?? 0.0,
-    });
+    return material;
   }
 
   #replaceBundleMaterial(entry) {
@@ -1522,10 +1623,15 @@ export class Viewer {
       || entry.faceCount >= LARGE_BUNDLE_YIELD_FACE_THRESHOLD;
   }
 
+  #bundleTiles(bundle) {
+    if (!bundle.tile_ids) return [bundle.tile];
+    return bundle.tile_ids.filter((id) => !this.selectedBundleTiles || this.selectedBundleTiles.has(id));
+  }
+
   #bundleCountsByTile(bundles) {
     const counts = new Map();
     for (const bundle of bundles) {
-      counts.set(bundle.tile, (counts.get(bundle.tile) || 0) + 1);
+      for (const id of this.#bundleTiles(bundle)) counts.set(id, (counts.get(id) || 0) + 1);
     }
     return counts;
   }
@@ -1554,10 +1660,9 @@ export class Viewer {
     this.meshMaterials.push(object.material);
     this.meshesLoaded += bundle.mesh_count;
 
-    const nextCount = (this.tileMeshCounts.get(bundle.tile) || 0) + bundle.mesh_count;
-    this.tileMeshCounts.set(bundle.tile, nextCount);
-    const nextBundleCount = (this.tileBundleCounts.get(bundle.tile) || 0) + 1;
-    this.tileBundleCounts.set(bundle.tile, nextBundleCount);
+    for (const id of this.#bundleTiles(bundle)) {
+      this.tileBundleCounts.set(id, (this.tileBundleCounts.get(id) || 0) + 1);
+    }
     this.#refreshLoadedTileIds();
     this.#refreshPerformanceStats();
     return entry;
@@ -1577,19 +1682,18 @@ export class Viewer {
     this.meshMaterials = this.meshMaterials.filter((material) => material !== entry.object.material);
     this.meshesLoaded -= entry.bundle.mesh_count;
 
-    const nextCount = (this.tileMeshCounts.get(entry.bundle.tile) || entry.bundle.mesh_count) - entry.bundle.mesh_count;
-    if (nextCount <= 0) {
-      this.tileMeshCounts.delete(entry.bundle.tile);
-    } else {
-      this.tileMeshCounts.set(entry.bundle.tile, nextCount);
-    }
-    const nextBundleCount = (this.tileBundleCounts.get(entry.bundle.tile) || 1) - 1;
-    if (nextBundleCount <= 0) {
-      this.tileBundleCounts.delete(entry.bundle.tile);
-    } else {
-      this.tileBundleCounts.set(entry.bundle.tile, nextBundleCount);
+    for (const id of this.#bundleTiles(entry.bundle)) {
+      const count = (this.tileBundleCounts.get(id) || 1) - 1;
+      if (count) this.tileBundleCounts.set(id, count);
+      else this.tileBundleCounts.delete(id);
     }
     this.#refreshLoadedTileIds();
     this.#refreshPerformanceStats();
+  }
+
+  dispose() {
+    this.contacts?.clear();
+    this.basemap?.dispose?.();
+    this.basemap = null;
   }
 }

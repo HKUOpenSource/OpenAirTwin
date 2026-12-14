@@ -63,6 +63,8 @@ function requestSignal(externalSignal, timeoutMs) {
   };
 }
 
+let sceneToken = null;
+
 export async function requestJson(url, options = {}) {
   const {
     timeoutMs = API_TIMEOUTS.action,
@@ -71,6 +73,9 @@ export async function requestJson(url, options = {}) {
   } = options;
   const combined = requestSignal(externalSignal, timeoutMs);
   try {
+    if (sceneToken && url.startsWith("/api/")) {
+      fetchOptions.headers = {...fetchOptions.headers, "X-OAT-Scene": sceneToken};
+    }
     const response = await fetch(url, {...fetchOptions, signal: combined.signal});
     let payload = {};
     try {
@@ -86,6 +91,13 @@ export async function requestJson(url, options = {}) {
         kind: response.status >= 500 ? "server" : "request",
         status: response.status,
       });
+    }
+    if (payload?.scene_token && (url === "/api/scene/manifest" || url === "/api/scene/coverage")) {
+      if (sceneToken && sceneToken !== payload.scene_token) {
+        throw new ApiRequestError("The active scene changed. Reload this page.", {status: 409});
+      }
+      sceneToken = payload.scene_token;
+      for (const bundle of payload.bundles || []) bundle.scene_token = sceneToken;
     }
     return payload;
   } catch (error) {
@@ -111,8 +123,42 @@ export function getManifest() {
   return requestJson("/api/scene/manifest", {timeoutMs: API_TIMEOUTS.metadata});
 }
 
+export function getSceneCoverage() {
+  return requestJson("/api/scene/coverage", {timeoutMs: API_TIMEOUTS.metadata});
+}
+
 export function getOpen3dHkTileCoverage() {
   return requestJson("/assets/open3dhk_tile_coverage.json", {timeoutMs: API_TIMEOUTS.metadata});
+}
+
+export function isGeneratedScene(scene) {
+  return scene?.source_format === "geojson" || scene?.capabilities?.incremental_download === false;
+}
+
+function validProjectedGrid(tile) {
+  const grid = tile.local_grid;
+  if (grid == null) return true; // Previously imported GeoJSON scenes.
+  const bounds = tile.local_bounds;
+  return Array.isArray(bounds) && bounds.length === 4 && bounds.every(Number.isFinite)
+    && bounds[0] < bounds[2] && bounds[1] < bounds[3]
+    && Array.isArray(grid) && grid.length >= 2
+    && grid.every((row) => Array.isArray(row) && row.length >= 2 && row.length === grid[0].length
+      && row.every((point) => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)));
+}
+
+export function validateSceneCoverage(manifest, coverage) {
+  if (!isGeneratedScene(manifest.scene)) return coverage;
+  const ids = new Set(manifest.tiles.map((tile) => tile.id));
+  const valid = coverage?.scene_id === manifest.scene_id
+    && coverage.generation_id === manifest.scene.generation_id
+    && Array.isArray(coverage.tiles) && coverage.tiles.length > 0
+    && coverage.tiles.length === ids.size
+    && coverage.tiles.every((tile) => ids.delete(tile.id) && validProjectedGrid(tile)
+      && Array.isArray(tile.wgs84_corners) && tile.wgs84_corners.length === 4
+      && tile.wgs84_corners.every((point) => Array.isArray(point) && point.length === 2
+        && point.every(Number.isFinite)));
+  if (!valid) throw new Error("Missing or mismatched coverage for the generated scene.");
+  return coverage;
 }
 
 export function getRtCapabilities() {

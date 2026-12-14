@@ -1,4 +1,6 @@
 numpy==2.2.6
+pyarrow==25.0.1
+shapely==2.2.0
 sionna-rt==2.2.0
 mitsuba==3.9.1
 drjit==1.5.0

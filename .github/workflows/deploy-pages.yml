@@ -1,13 +1,7 @@
 name: Deploy tutorial site to GitHub Pages
 
 on:
-  push:
-    branches:
-      - master
-    paths:
-      - "website/**"
-      - "docs/**"
-      - ".github/workflows/deploy-pages.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -21,50 +15,19 @@ jobs:
   build:
     name: Build tutorial site
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: website
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/test-tutorial
 
-      - name: Setup Node.js 22.13.0
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22.13.0
-          cache: npm
-          cache-dependency-path: |
-            website/package-lock.json
-            tests/browser/package-lock.json
-
-      - name: Setup npm 11.9.0
-        run: npm install --global npm@11.9.0
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install browser test dependencies
-        working-directory: tests/browser
-        run: npm ci
-
-      - name: Install Chromium
-        working-directory: tests/browser
-        run: npx playwright install --with-deps chromium
-
-      - name: Test tutorial contracts
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
-      - name: Test interactive tutorial
-        working-directory: tests/browser
-        run: npm run test:tutorial-site
+      - id: artifact
+        run: echo "name=openairtwin-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          name: openairtwin-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.artifact.outputs.name }}
           path: website/dist
 
   deploy:
@@ -86,4 +49,4 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v5
         with:
-          artifact_name: openairtwin-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact_name: ${{ needs.build.outputs.artifact }}

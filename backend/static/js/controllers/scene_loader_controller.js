@@ -188,6 +188,10 @@ export function createSceneLoaderController(context, {
     return waitForRtSceneSelection(status.generation, tileIds);
   }
 
+  function focusSelection(tileIds) {
+    getViewer().focusOnTiles(tileIds, {coverageTiles: state.entry.coverage?.tiles || []});
+  }
+
   async function enterScene() {
     if (state.tileLoadBusy) {
       return;
@@ -209,7 +213,7 @@ export function createSceneLoaderController(context, {
       state.panelCollapsed = false;
       syncControlSidebarUi();
       hideEntryScreen();
-      getViewer().focusOnTiles(selectedTileIds);
+      focusSelection(selectedTileIds);
       renderAll();
     } finally {
       if (state.tileLoadBusy) {
@@ -226,7 +230,9 @@ export function createSceneLoaderController(context, {
     await ensureViewer();
     const diff = tileSelectionView.tileDiff();
     const selectedTiles = diff.selected;
-    const bundles = state.manifest.bundles.filter((bundle) => selectedTiles.has(bundle.tile));
+    const bundles = state.manifest.bundles.filter((bundle) =>
+      (bundle.tile_ids || [bundle.tile]).some((id) => selectedTiles.has(id)),
+    );
     state.tileLoadBusy = true;
     if (diff.toAdd.length || diff.toRemove.length) {
       solver().invalidateLinkResult({clearOverlay: false, clearPaths: false});
@@ -250,7 +256,7 @@ export function createSceneLoaderController(context, {
         try {
           await getViewer().syncBundles(bundles, (event) => {
             loadProgressRenderer.update(event);
-          });
+          }, selectedTiles);
           loadProgressRenderer.flush();
         } finally {
           loadProgressRenderer.flush();
@@ -259,7 +265,18 @@ export function createSceneLoaderController(context, {
 
       await syncRtSceneSelection(selectedTiles);
       syncViewerMarkers();
-      getViewer().focusOnTiles([...selectedTiles]);
+      focusSelection([...selectedTiles]);
+      // Keep the latest selection even while hidden. The viewer defers
+      // requesting its snapshot until the user turns the basemap back on.
+      if (state.performance.basemapVisible !== null) {
+        getViewer().setBasemapSelection?.(
+          [...selectedTiles],
+          state.entry.coverage?.tiles || [],
+          syncPerformanceUi,
+        );
+      } else {
+        getViewer().clearBasemap?.();
+      }
     } finally {
       state.tileLoadBusy = false;
       hideOverlay(null, true);

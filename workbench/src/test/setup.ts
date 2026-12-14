@@ -15,16 +15,18 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 }
 
 if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
-  window.matchMedia = (query: string) => ({
+  const matchMediaStub = (query: string) => ({
     matches: false,
     media: query,
     onchange: null,
+    // MediaQueryList still requires both legacy listener methods.
     addListener() {},
     removeListener() {},
     addEventListener() {},
     removeEventListener() {},
     dispatchEvent: () => false,
   });
+  window.matchMedia = matchMediaStub;
 }
 
 if (typeof globalThis.CSS === "undefined") {

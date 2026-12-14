@@ -2,6 +2,9 @@ import {
   createTileDownloadJob,
   cancelTileDownloadJob,
   getManifest,
+  getSceneCoverage,
+  isGeneratedScene,
+  validateSceneCoverage,
   getOpen3dHkTileCoverage,
   getRtCapabilities,
   getRtSceneSelection,
@@ -213,6 +216,12 @@ async function handleAppShellCommand(command) {
     performancePanel.syncPerformanceUi();
     return;
   }
+  if (command.name === "performance.basemap.retry") {
+    return performancePanel.retryBasemap();
+  }
+  if (command.name === "performance.basemap.toggle") {
+    return performancePanel.setBasemapVisibility(payload.checked);
+  }
   if (command.name === "performance.lightMaterials.toggle") {
     state.performance.lightweightMaterials = Boolean(payload.checked);
     currentViewer().setLightweightMaterials(state.performance.lightweightMaterials);
@@ -298,6 +307,14 @@ function attachRuntimeEvents() {
   devicePicking.attachPointerEvents(appShellRuntime.hosts.require("view"));
 }
 
+async function loadCoverage(manifestRequest) {
+  const request = getSceneCoverage().catch(() => null);
+  const manifest = await manifestRequest;
+  const coverage = await request;
+  if (!isGeneratedScene(manifest.scene) && !coverage) return getOpen3dHkTileCoverage();
+  return validateSceneCoverage(manifest, coverage);
+}
+
 async function bootstrap() {
   appShellRuntime = mountAppShell({
     activeMode: state.mode,
@@ -322,22 +339,27 @@ async function bootstrap() {
   sceneRenderState.showOverlay({title: "Loading Scene", message: "Loading manifest...", percent: 10, force: true});
   attachRuntimeEvents();
   sceneRenderState.showOverlay({title: "Loading Scene", message: "Loading capabilities...", percent: 14, force: true});
+  const manifestRequest = getManifest();
   const [rtCapabilities, manifest, coverage] = await Promise.all([
     getRtCapabilities(),
-    getManifest(),
-    getOpen3dHkTileCoverage(),
+    manifestRequest,
+    loadCoverage(manifestRequest),
   ]);
   state.rtCapabilities = rtCapabilities;
   solverControls.applyRtCapabilities(state.rtCapabilities);
   sceneRenderState.showOverlay({title: "Loading Scene", message: "Loading manifest...", percent: 18, force: true});
   state.manifest = manifest;
-  sceneRenderState.showOverlay({title: "Loading Scene", message: "Loading coverage...", percent: 22, force: true});
+  sceneRenderState.showOverlay({title: "Loading Scene", message: "Loading tile coverage...", percent: 22, force: true});
   state.entry.coverage = coverage;
   sceneRenderState.populateTileList(state.manifest);
   performancePanel.populatePerformanceControls(state.manifest);
+  const sceneTileIds = new Set(state.manifest.tiles.map((tile) => tile.id));
+  const defaultTileIds = Array.isArray(state.manifest.scene?.default_tile_ids)
+    ? state.manifest.scene.default_tile_ids.filter((tileId) => sceneTileIds.has(tileId))
+    : [];
+  sceneRenderState.setTileSelection(defaultTileIds);
   state.entry.overview = entryMapController.buildEntryOverview(state.manifest, state.entry.coverage);
   entryMapController.renderEntryOverview();
-  sceneRenderState.setTileSelection([]);
   sceneRenderState.hideOverlay(null, true);
 
   sceneRenderState.renderAll();
@@ -355,6 +377,7 @@ window.addEventListener("pagehide", () => {
   featureRegistry.dispose(context);
   devicePicking?.dispose?.();
   sceneRenderState?.dispose?.();
+  viewerRef.current?.dispose?.();
   entryMapController?.dispose?.();
   performancePanel?.dispose?.();
   dialogController?.dispose?.();
@@ -368,6 +391,15 @@ bootstrap().catch((error) => {
   } catch (cleanupError) {
     console.error("Failed to restore the UI after startup error", cleanupError);
   }
-  if (dialogController) return showErrorDialog("Startup Failed", error);
+  if (dialogController) {
+    return dialogController.confirm({
+      title: "Startup Failed",
+      message: errorMessage(error),
+      confirmLabel: "Reload",
+      variant: "error",
+    }).then((retry) => {
+      if (retry) window.location.reload();
+    });
+  }
   console.error("Startup Failed", error);
 });

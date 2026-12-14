@@ -90,6 +90,8 @@ export interface ShellSnapshot {
     readonly visible: boolean;
     readonly mode: "auto" | "quality" | "fast";
     readonly lightweightMaterials: boolean;
+    readonly basemapVisible: boolean | null;
+    readonly basemapStatus: "idle" | "loading" | "ready" | "failed";
     readonly fps: string;
     readonly dpr: string;
     readonly drawCalls: string;
@@ -354,6 +356,8 @@ export function createInitialShellSnapshot(
       visible: false,
       mode: "auto",
       lightweightMaterials: true,
+      basemapVisible: null,
+      basemapStatus: "idle",
       fps: "--",
       dpr: "--",
       drawCalls: "--",
