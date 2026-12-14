@@ -154,9 +154,9 @@ for the `pages` decision.
 ### Commands
 
 ```bash
-# Python unit, contract, hardening & architecture tests (pytest or unittest)
+# Install the pinned test runner and run the complete Python suite
+./.venv/bin/python -m pip install -r requirements-test.txt
 ./.venv/bin/python -m pytest -q tests/
-./.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 
 # CPU smoke tests with the full runtime, LLVM and the pinned pytest runner
 ./.venv/bin/python -m pip install -r requirements.txt -c requirements-test.txt pytest
@@ -167,7 +167,7 @@ CUDA_VISIBLE_DEVICES="" OAT_RUN_REAL_RUNTIME_TESTS=1 ./.venv/bin/python -m pytes
 npm --prefix workbench test
 
 # Playwright browser suite (with optional OAT_RUN_SOAK_TESTS=true)
-cd tests/browser && npm ci && npx playwright install chromium && npm run test:ci
+(cd tests/browser && npm ci && npx playwright install chromium && npm run test:ci)
 
 # Tutorial website & architecture copy check
 npm --prefix website ci && npm --prefix website test && npm --prefix website run build

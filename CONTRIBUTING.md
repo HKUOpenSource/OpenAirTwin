@@ -5,22 +5,26 @@ Thank you for your interest in improving **OpenAirTwin**. This guide explains ho
 ## Development Prerequisites
 
 - **Python 3.11+** (all backend and test suites target Python 3.11)
-- **Node.js 22.13.0** and **npm 11.9.0** (required when editing `workbench/`, `website/`, or `tests/browser/`)
+- **Node.js 22.13.0** and **npm 11.9.0** to match CI. The Workbench also supports local builds on Node.js 24.
 - **LLVM** on CPU-only hosts, or an **NVIDIA CUDA** driver for GPU ray tracing with Sionna RT 2.2.0
 
 ## Local Development Setup
 
 ```bash
-# 1. Configure Python runtime and optional sample scene
+# 1. Configure the Python runtime, sample scene and test runner
 python3 install.py --with-sample-scene
+./.venv/bin/python -m pip install -r requirements-test.txt
 
 # 2. Install Frontend Workbench toolchain
 npm --prefix workbench ci
 
 # 3. Install Tutorial site and Playwright dependencies (as needed)
 npm --prefix website ci
-cd tests/browser && npm ci && npx playwright install chromium
+(cd tests/browser && npm ci && npx playwright install chromium)
 ```
+
+For an existing checkout, follow the [upgrade steps](README.md#updating-an-existing-checkout)
+to refresh both the Python environment and the production Workbench.
 
 For fast UI iteration against a running backend server:
 
@@ -54,7 +58,7 @@ npm --prefix workbench test
 ./.venv/bin/python -m pytest -q tests/
 
 # Browser end-to-end and Axe accessibility suite
-cd tests/browser && npm run test:ci
+npm --prefix tests/browser run test:ci
 
 # Tutorial site and interactive architecture copy check (if editing docs/website)
 npm --prefix website test && npm --prefix website run build

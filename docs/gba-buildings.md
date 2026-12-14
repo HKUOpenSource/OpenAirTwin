@@ -19,8 +19,9 @@ The existing Hong Kong Open3Dhk LoD3 scene remains the default `scene/`
 pipeline. GBA is additive:
 
 - The default server still loads the bundled `scene/` directory.
-- The GBA tools write to a **separate scene root**, `generated/gba-scene` by
-  default, which is git-ignored.
+- The CLI writes to `generated/gba-scene/` by default. The Explorer keeps
+  each prepared scene under `generated/world-scenes/`. Both use a separate
+  scene root from Hong Kong.
 - The GeoJSON importer refuses to replace a scene root that it did not create,
   so `--replace` cannot delete the Hong Kong LoD3 scene accidentally.
 - Open **Explore world** to build or switch scenes. Set `OAT_SCENE_ROOT`
@@ -31,32 +32,39 @@ replace LoD3 facade, roof, or terrain detail.
 
 ## Global Scene Explorer
 
-1. Start the workbench as usual and choose **Explore world** on the entry
-   map. The world map uses OpenFreeMap. Submitting a place name sends it to
-   OpenStreetMap Nominatim. Numeric `latitude, longitude` searches are local.
-   You can enter coordinates directly even when the basemap is unavailable.
-2. Click a centre and set the square half-width in metres, or choose
-   **Rectangle** and click two opposite corners. The initial outline is a
-   preview. **Review area** resolves the precise WGS84 bounds and official
-   5-degree tile IDs. Keep each side within 20 km and split areas crossing
-   the date line. Each import accepts up to 100,000 matching source features.
-3. Choose **Data access**. **On demand** (default) reads the index of the
-   hosted conversion on review. The estimate separates index bytes already
-   received from the remaining download. Choose **Full download** for the
-   official dataset, for offline reuse of cached tiles, or to exclude ODbL
-   footprints. Review then checks the official index and missing file sizes.
-   Unknown sizes are shown separately. Estimates expire after 15 minutes.
-   **Refine footprints** is on by default for new areas. Clear it to keep
-   the original footprint layout or reopen an area from an older release.
-4. Confirm preparation. The server reserves 512 MiB of free space in
-   addition to the estimated transfer. Allow space for meshes and bundles.
-   One job runs per server. Reopen the dialog to check progress. Cancellation
-   takes effect at a download or processing checkpoint. A network read may
-   need to finish first. Moving the map never starts a building download or
-   changes the simulation.
-5. In **My scenes**, select a scene and confirm the switch. The browser
-   reloads with the new scene's entry map. Review the selected tiles and load
-   them to enter 3D. Use the same dialog to return to Hong Kong.
+1. Choose **Explore world → New area** on the entry map. Search for a place
+   or enter WGS84 coordinates as `latitude, longitude`. Place searches go to
+   OpenStreetMap Nominatim. Coordinate searches run locally and work even
+   when the OpenFreeMap basemap is unavailable.
+2. In **Centre & radius**, click a centre and set **Radius (m)** to half the
+   side length of the square. For example, 500 m selects a 1 × 1 km area.
+   Alternatively, choose **Rectangle** and click two opposite corners.
+   Keep each side within 20 km and split areas crossing the date line.
+   Each import accepts up to 100,000 matching source features.
+3. Find **Data access** below **Scene name**. **On demand** is the default.
+   Choose **Full download** to cache official tiles for reuse or to exclude
+   ODbL footprints. Leave **Refine footprints** on for
+   [geometry refinement](#lod1-footprint-refinement-and-quality-checks).
+4. Select **Review area** to check the exact WGS84 bounds, source tile IDs
+   and free space. **On demand** separates the index already received from
+   the remaining download. **Full download** checks cached files and shows
+   unknown sizes separately. Estimates expire after 15 minutes.
+5. Confirm with **Prepare scene** for on-demand data or
+   **Download and prepare** for full tiles. If the inputs are cached, choose
+   **Prepare from cache**. If the scene already exists, go directly to **My scenes**.
+6. In **My scenes**, select the scene and confirm **Switch scene**. On the
+   reloaded entry map, check the selection and choose **Load Selected Tiles**
+   to enter 3D. Use **My scenes** to return to Hong Kong.
+
+**Already looking at a download estimate?** Choose **Edit area** to return
+to **Data access**, select **On demand** and review the area again. If the
+control is missing from **New area**, follow the [checkout upgrade steps](../README.md#updating-an-existing-checkout).
+
+The server reserves 512 MiB of free space in addition to the estimated
+transfer. Allow space for meshes and bundles. One preparation job runs per
+server. Reopen the dialog to check progress. Cancellation takes effect at a
+download or processing checkpoint. A network read may need to finish first.
+Moving the map never starts a building download or changes the simulation.
 
 The library lives under `OAT_GENERATED_ROOT` (normally `generated/`). New
 scenes are published under `world-scenes/` only after validation. Identical
@@ -65,8 +73,7 @@ scene regardless of its label. A new refinement version or a change to the
 refinement setting creates a second scene. Existing **Refined v1** and
 **Refined v2** scenes stay available. Review the same area with **Refine
 footprints** enabled to build a **Refined** scene with stepped roofs (v3).
-If the first scene's complete
-merged GeoJSON is still cached,
+If the first scene's complete merged GeoJSON is still cached,
 **Prepare from cache** verifies its SHA-256 and gives the second scene its
 own copy. A failed verification stops preparation. Missing inputs require a
 new download estimate. No saved scene is rebuilt on open.
@@ -249,8 +256,10 @@ identifiers. OpenAirTwin never contacts it at runtime.
 
 ## Acquisition Workflow
 
-Prerequisites are the same as the Python backend (`numpy`, standard library
-`urllib`). No extra dependency is needed.
+Run the following commands from the repository root after installation.
+The CLI uses the official full tiles. NumPy and Shapely are required to
+build meshes. The Explorer also needs PyArrow to read on-demand GeoParquet
+data. `install.py` installs all three from [requirements.txt](../requirements.txt).
 
 ```bash
 # Example: central Tehran, 4 km selection
@@ -283,19 +292,21 @@ longitude and latitude midpoints define the origin.
   --replace
 ```
 
-Both official parts are merged by default: Part II (`GBA.Polygon`, CC BY-NC 4.0)
-and Part I (`GBA.ODbLPolygon`, ODbL 1.0). This is required for complete coverage:
-in Tehran, for example, the selected buildings are almost entirely in Part I, so
-a Part II-only run finds no buildings. Use `--no-odbl` for a lighter Part II-only
-scene:
+By default the importer merges Part II (`GBA.Polygon`, CC BY-NC 4.0) and
+Part I (`GBA.ODbLPolygon`, ODbL 1.0). Keep both for the Tehran example.
+Excluding Part I can leave an area with few or no buildings.
+
+To try `--no-odbl`, use this 1 × 1 km square in Futian, Shenzhen. It produced
+75 buildings with the cached official Part II data. Counts can change with
+the source version. A first import still downloads the full height and
+Part II polygon files for the 5° tile.
 
 ```bash
 ./.venv/bin/python -m backend.tools.import_gba_buildings \
-  --lat 35.6892 --lon 51.389 --radius-m 2000 \
-  --scene-root generated/gba-scene \
-  --label "Tehran (GBA)" \
-  --no-odbl \
-  --replace
+  --lat 22.543 --lon 114.054 --radius-m 500 \
+  --scene-root generated/futian-part-ii \
+  --scene-id futian_part_ii --label "Futian (Part II)" \
+  --no-odbl
 ```
 
 The command performs these steps:
@@ -642,13 +653,16 @@ To confirm that OpenAirTwin does not depend on the external Tile Explorer:
 
 ```bash
 # No Tile Explorer host, manifest, iframe, npm dependency, or submodule.
-grep -R "tile-explorer\|github.io\|iframe" backend/scene/gba_source.py \
+grep -Ei 'tile-explorer|github\.io|iframe' backend/scene/gba_source.py \
+  backend/scene/gba_parquet.py backend/scene/explorer.py \
   backend/tools/import_gba_buildings.py backend/static/js/viewer/basemap.js
 
 git submodule status
 ```
 
-The official tile index and dataset URLs are the only data-discovery inputs.
+The CLI and **Full download** use the official tile index and dataset
+files. **On demand** reads the hosted GeoParquet index and selected ranges
+from Source Cooperative. Neither path depends on the external Tile Explorer.
 
 ## Attribution
 

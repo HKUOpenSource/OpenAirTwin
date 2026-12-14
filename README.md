@@ -69,7 +69,8 @@ Open **`http://127.0.0.1:8090`** in a desktop browser with WebGL2 support (recom
 <details>
 <summary><strong>Requirements, CPU Setup, Installer Flags, and Troubleshooting</strong></summary>
 
-- **Requirements:** Python `3.11+`, Node.js `20.19+` or `22.13+` (`npm 10+`) when installing from a `git clone` checkout (prebuilt release archives include the Workbench bundle and require only Python), Chrome or Chromium with WebGL2 support (`≥ 1280 × 720`), and either an NVIDIA GPU for CUDA acceleration or LLVM for CPU-only execution.
+- **Runtime** — Use Python `3.11+`, Chrome or Chromium with WebGL2 support (`≥ 1280 × 720`), and either an NVIDIA GPU for CUDA acceleration or LLVM for CPU-only execution.
+- **Source builds** — Use Node.js 22 (22.13.0 or later) or Node.js 24 with npm 10+. CI uses Node.js 22.13.0 and npm 11.9.0. Prebuilt release archives include the Workbench bundle and need no Node.js installation.
 - **CPU-only setup:** Install LLVM first, then pass `--cpu`:
   - **macOS:** `brew install llvm && python3 install.py --cpu --with-sample-scene`
   - **Ubuntu / Debian:** `sudo apt update && sudo apt install -y llvm && python3 install.py --cpu --with-sample-scene`
@@ -81,6 +82,34 @@ Open **`http://127.0.0.1:8090`** in a desktop browser with WebGL2 support (recom
   - Source `.oat-env` (or `.oat-env.ps1` on Windows) before starting the server.
 
 </details>
+
+### Updating an existing checkout
+
+Stop the server and update your checkout. If a previous Workbench build
+still passes its integrity check, the installer reuses it. Rebuild after a
+frontend update, especially if **Explore world** or **On demand** is missing.
+The same command updates the Python packages in `.venv`, including PyArrow
+and Shapely. Keep your usual `--cpu` or `--gpu` option if needed.
+
+**macOS / Linux**
+
+```bash
+python3 install.py --rebuild-workbench --no-sample-scene
+set -a; . ./.oat-env; set +a
+./.venv/bin/python -m backend.server
+```
+
+**Windows PowerShell**
+
+```powershell
+py -3.11 install.py --rebuild-workbench --no-sample-scene
+. .\.oat-env.ps1
+.\.venv\Scripts\python.exe -m backend.server
+```
+
+Reload the browser after restarting. Existing scenes keep their original
+meshes. See [footprint refinement](docs/gba-buildings.md#lod1-footprint-refinement-and-quality-checks)
+to prepare a new version of a saved area.
 
 ## Architecture
 
@@ -179,6 +208,7 @@ Running `python3 install.py` automatically builds the production Workbench local
 
 ```bash
 npm --prefix workbench ci && npm --prefix workbench test
+./.venv/bin/python -m pip install -r requirements-test.txt
 ./.venv/bin/python -m pytest -q tests/
 ```
 
