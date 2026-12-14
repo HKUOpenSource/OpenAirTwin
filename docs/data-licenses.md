@@ -77,13 +77,9 @@ and the asset release gate records that approval.
 
 ## GlobalBuildingAtlas (GBA)
 
-OpenAirTwin can build complementary global building scenes from
-[GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) data.
-GBA is an external third-party dataset. It is **not** covered by OpenAirTwin's
-Apache-2.0 software license, and the project does not commit GBA data or
-generated GBA scenes to this repository.
-
-GBA is distributed in parts with different terms:
+OpenAirTwin uses [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas)
+footprints and heights to build LoD1 scenes. OpenAirTwin's Apache-2.0
+license covers the software. Each dataset has its own license.
 
 | Dataset part | Contents | License |
 | --- | --- | --- |
@@ -92,44 +88,35 @@ GBA is distributed in parts with different terms:
 | `GBA.Height` | Raster height maps | CC BY-NC 4.0 |
 
 CC BY-NC 4.0 permits sharing and adaptation for **non-commercial** purposes
-with attribution; it does not grant commercial-use rights. ODbL 1.0 requires
-attribution and share-alike treatment of derived databases. Combining Part I
-and Part II data can create additional obligations. Review the official license
-notices and, where necessary, obtain legal advice before commercial use,
-redistribution, or publication of derived datasets.
+with attribution. Commercial use requires separate permission. ODbL 1.0
+requires attribution and share-alike treatment of derived databases.
+Combining the two parts can create additional obligations. Review the
+source licenses before publishing, redistributing or using data commercially.
 
-Attribution and citation:
+### Attribution and citation
 
 > Zhu, X. X., Chen, S., Zhang, F., Shi, Y., and Wang, Y. (2025).
 > GlobalBuildingAtlas: an open global and complete dataset of building polygons,
 > heights and LoD1 3D models. *Earth System Science Data*, 17, 6647–6668.
 > <https://doi.org/10.5194/essd-17-6647-2025>
 
-Retain the dataset DOI (<https://doi.org/10.14459/2025mp1782307>), the
-[Hugging Face GBA.LoD1 page](https://huggingface.co/datasets/zhu-xlab/GBA.LoD1),
-the [Hugging Face GBA.ODbLPolygon page](https://huggingface.co/datasets/zhu-xlab/GBA.ODbLPolygon)
-when Part I is included (the default), and the applicable license notice with any scene,
-screenshot, publication, or derivative.
+For scenes, screenshots, publications and derivatives, include the
+[dataset DOI](https://doi.org/10.14459/2025mp1782307), the
+[GBA.LoD1 source page](https://huggingface.co/datasets/zhu-xlab/GBA.LoD1)
+and the applicable license notices. For imports that include Part I, also
+cite the [GBA.ODbLPolygon source page](https://huggingface.co/datasets/zhu-xlab/GBA.ODbLPolygon).
 
-The CLI and **Full download** use the official Hugging Face distribution.
-Use `--no-odbl` or clear **Include ODbL footprints** to omit Part I.
-**On demand** reads [Taylor Geospatial’s GlobalBuildingAtlas LoD1 conversion
-on Source Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1).
-Cite both this hosted version and the original dataset above. The conversion
-combines sources. OpenAirTwin retains both license notices and always treats
-this selection as including ODbL footprints. Review the original terms and
-the hosted dataset before sharing results.
+- The CLI and **Full download** use the official Hugging Face distribution
+  and include Part I by default. Use `--no-odbl` or clear **Include ODbL
+  footprints** to import Part II alone.
+- **On demand** uses [Taylor Geospatial’s GeoParquet conversion on Source
+  Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1).
+  This conversion combines both parts. Cite the hosted conversion and
+  the original dataset and include both license notices.
 
-Downloads and generated derivatives stay under the local generated directory.
-The repository does not redistribute them. The application license covers
-the software only.
-
-The separate Global Building Atlas Tile Explorer is an optional human-facing
-reference tool. OpenAirTwin does not embed it, call it at runtime, depend on its
-manifest, or redistribute its code.
-
-See [GlobalBuildingAtlas Building Data](gba-buildings.md) for the acquisition,
-tile-identification, conversion, and runtime-loading workflow.
+OpenAirTwin stores downloads and generated scenes locally under
+`generated/` by default. See the [GBA guide](gba-buildings.md) for
+tile identification, data access, conversion and scene loading.
 
 ## User Responsibilities
 

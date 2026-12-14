@@ -7,64 +7,57 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Added
 
-- Added a separate Global Scene Explorer for worldwide place search, area
-  selection, cache-aware GBA download estimates, background preparation and
-  switching between local scenes without restarting the server.
-- Added on-demand GlobalBuildingAtlas imports via Source Cooperative with
-  a separate index and download estimate. Full official downloads remain
-  available for offline reuse.
-- Added a per-scene Basemap toggle to the 3D toolbar for flat generated
-  scenes. Hidden maps skip snapshot requests when entering or reselecting tiles.
-- Added scene sizes and a 30-second undo window for Explorer deletions.
-  Imported GBA scenes can be hidden and shown again without changing files.
-- Added scene search, sorting, display names, geographic details and a storage
-  view with explicit cleanup of unreferenced GlobalBuildingAtlas cache files.
-- Added optional LoD1 footprint refinement, enabled by default for new GBA
-  scenes. The importer preserves courtyards, removes verified duplicates,
-  repairs small overlaps and builds stepped roofs for eligible groups.
-- Added **Geometry quality** to scene details. It reports mesh checks,
-  height flags and reasons for retaining overlaps. Existing scenes keep
-  their original geometry until a new version is prepared.
-- Added `backend.tools.import_gba_buildings`, which resolves official
-  GlobalBuildingAtlas 5° tiles, downloads the published LoD1 height and polygon
-  files directly from the official dataset distribution, caches them locally,
-  merges Part II (`GBA.Polygon`) with ODbL Part I (`GBA.ODbLPolygon`) by
-  default, selects whole footprints by bounding box, and builds a dedicated
-  OpenAirTwin scene. `--no-odbl` opts into a Part II-only scene, and the bundled
-  Hong Kong LoD3 scene is left untouched.
-- Added `backend.tools.import_geojson_buildings` to extrude a tiled Sionna RT
-  scene from an EPSG:3857 building GeoJSON, including per-tile coverage,
-  local WGS84 east/north coordinates, automatic default-tile selection,
-  and staged replacement of importer-owned scenes. Cross-tile selections
-  share intact buildings. DeepMIMO filters generated receivers by footprint.
-- Added `GET /api/scene/coverage` and scene metadata in
-  `GET /api/scene/manifest` so the entry map can display generated scenes in
-  addition to the bundled Open3Dhk coverage.
-- Added a viewer-only OpenFreeMap basemap underlay for generated scenes. It is
-  rendered in a separate Three.js group, so it is never ray-cast, never sent to
-  Sionna RT, and never affects scene bounds or calculations.
+- The **Global Scene Explorer** supports place search, area selection,
+  download estimates, background preparation and scene switching.
+  **On demand** retrieves matching data from Source Cooperative.
+  **Full download** caches official GlobalBuildingAtlas tiles for offline reuse.
+- **My scenes** supports search, sorting, renaming and geographic details.
+  Users can undo deletions for 30 seconds, hide or restore CLI imports,
+  check storage use and clear unused cache files.
+- The **Basemap** control shows or hides the OpenFreeMap layer in flat
+  generated scenes. The viewer saves the setting per scene and requests
+  snapshots only when the layer is visible.
+- LoD1 footprint refinement removes verified duplicates, repairs small
+  overlaps and builds stepped roofs for eligible groups. Refinement is on
+  by default. **Geometry quality** reports mesh checks, height flags and
+  reasons for unresolved overlaps.
+- `backend.tools.import_gba_buildings` caches official 5° tiles and builds
+  scenes from whole footprints that intersect the selection by bounding
+  box. The default import combines Part I (`GBA.ODbLPolygon`) and Part II
+  (`GBA.Polygon`). Use `--no-odbl` for Part II alone.
+- `backend.tools.import_geojson_buildings` converts EPSG:3857 building
+  footprints into tiled Sionna RT scenes with local east and north
+  coordinates, coverage metadata and automatic tile selection. The importer
+  validates scenes before replacement. Buildings spanning several tiles
+  load once. DeepMIMO filters receivers by footprint.
+- `GET /api/scene/coverage` provides map bounds and tile coverage.
+  `GET /api/scene/manifest` includes scene metadata.
 
 ### Changed
 
-- Improved LoD1 rendering with flat face normals, distinct roof and wall
-  shading, and contact shadows in Auto and Quality modes. These visual
-  effects leave the ray-tracing geometry unchanged.
-- Updated CI to exercise GBA geometry and cross-tile propagation on CPU,
-  audit npm lockfiles directly and reuse the tested tutorial build for Pages.
-- Updated the Workbench test and lint toolchain to address development
-  dependency advisories without changing production dependencies.
-- Updated `install.py` to verify `backend/static/workbench/` and build the production Workbench locally (`npm --prefix workbench ci && npm --prefix workbench run build`) when missing from a `git clone` checkout, with explicit Node.js/npm version checks, `--rebuild-workbench` / `--skip-workbench` flags, and `--doctor` validation while keeping prebuilt release archives Python-only and keeping the sample scene strictly optional.
-- Updated `backend/server.py` to return a clear HTTP `503` diagnostic page instead of silently falling back to unbuilt Vite source HTML when `backend/static/workbench/` is missing or fails integrity verification, and explicitly registered `.js`, `.mjs`, `.css`, `.svg`, `.json`, `.wasm`, and `.png` MIME types.
-- The entry map now follows generated-scene coverage bounds, default tile
-  selection, place-search viewport, and scene label while preserving the
-  existing Hong Kong LoD3 defaults when no generated scene metadata is present.
+- The viewer uses flat face normals and distinct shading for LoD1 roofs
+  and walls. **Auto** and **Quality** modes also show contact shadows.
+- CI tests GBA geometry and cross-tile propagation on CPU, audits npm
+  lockfiles directly and uses the tested tutorial build for Pages.
+- Workbench test and lint dependency updates address development advisories.
+- `install.py` verifies `backend/static/workbench/` and builds missing
+  bundles from source with npm. It checks Node.js and npm versions and
+  supports `--rebuild-workbench`, `--skip-workbench` and `--doctor`.
+  Release archives include the bundle. The sample scene is optional.
+- `backend/server.py` returns HTTP `503` with diagnostics for a missing or
+  invalid Workbench bundle. It registers MIME types for `.js`, `.mjs`,
+  `.css`, `.svg`, `.json`, `.wasm` and `.png` files.
+- The entry map uses scene metadata for coverage, default tiles, place
+  search and labels. It uses Hong Kong LoD3 defaults when metadata is absent.
 
 ### Documentation
 
-- Added a [checkout upgrade guide](README.md#updating-an-existing-checkout),
-  a [first scene walkthrough](README.md#open-your-first-area) and a
-  [comparison of transfer sizes](docs/gba-buildings.md#shenzhen-validation).
-- Documented official GlobalBuildingAtlas acquisition, licensing, attribution, redistribution restrictions, tile identification, and runtime scene loading in [`docs/gba-buildings.md`](docs/gba-buildings.md) and [`docs/data-licenses.md`](docs/data-licenses.md).
+- The README covers [checkout upgrades](README.md#updating-an-existing-checkout)
+  and [opening a first scene](README.md#open-your-first-area).
+- The [GBA guide](docs/gba-buildings.md) explains tile selection, imports,
+  [download sizes](docs/gba-buildings.md#shenzhen-validation) and scene
+  management. [Scene data terms](docs/data-licenses.md) cover attribution
+  and redistribution.
 
 
 ## [1.2.0] - 2026-11-22

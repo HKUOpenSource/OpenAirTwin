@@ -103,8 +103,8 @@ The five analysis Features share the active scene.
 
 ### Global Scene Explorer
 
-The Explorer prepares scenes in the background. Only **Switch scene**
-changes the server's active scene. For the user workflow, see
+The Explorer prepares scenes in the background. **Switch scene** activates
+a prepared scene for everyone on the server. For the user workflow, see
 [GlobalBuildingAtlas building data](gba-buildings.md#global-scene-explorer).
 
 1. **Select and estimate.**
@@ -115,22 +115,22 @@ changes the server's active scene. For the user workflow, see
 2. **Acquire data.** [gba_parquet.py](../backend/scene/gba_parquet.py) reads
    GeoParquet metadata and requests matching byte ranges from Source
    Cooperative. [gba_source.py](../backend/scene/gba_source.py) resolves
-   official 5° tiles for full downloads. Only the latter keeps complete
-   source files in `gba-cache/`. If a range request fails, switching to
-   a full download requires a new estimate and confirmation.
+   official 5° tiles for full downloads and caches them in `gba-cache/`.
+   Switching from on-demand access to a full download requires a new
+   estimate and confirmation.
 3. **Build and publish.** [gba_import.py](../backend/scene/gba_import.py)
    feeds both sources into [geojson_buildings.py](../backend/scene/geojson_buildings.py).
    The importer projects EPSG:3857 coordinates into local east/north metres,
    checks the footprints and builds the meshes and receiver index.
    [LoD1 refinement](gba-buildings.md#lod1-footprint-refinement-and-quality-checks)
-   records both repairs and retained overlaps. After validation, the Explorer
+   records repairs and unresolved overlaps. After validation, the Explorer
    moves the staged scene into `world-scenes/` under `OAT_GENERATED_ROOT`.
 4. **Activate and load.** [AppState](../backend/server.py) checks the active
    scene version and outstanding work under the scene lock. Switching
    invalidates the previous workspace for all clients. The reloaded entry
    map reads the scene manifest and coverage. Loading the selected tiles
-   supplies geometry to the viewer and Sionna RT. The 3D basemap and contact
-   shadows belong to the viewer only.
+   supplies geometry to the viewer and Sionna RT. The viewer renders the
+   3D basemap and contact shadows as separate visual layers.
 
 #### Explorer HTTP requests
 
@@ -149,9 +149,9 @@ origin with `Content-Type: application/json` and `X-OAT-Explorer: 1`.
 | GET | `/storage` | Preview reclaimable cache space and read the storage `revision`. |
 | POST | `/clear-cache` | Confirm with the preview's `version` and `revision`. Refresh the preview after a conflict. |
 
-The UI sends `access: "on_demand"` by default. Omitting `access` in an API
-request selects `"full"` for compatibility with older clients. Only full
-downloads accept `include_odbl: false`. Both modes default to `refine: true`.
+The UI sends `access: "on_demand"` by default. The API defaults to
+`"full"` when a request omits `access`. Only full downloads accept
+`include_odbl: false`. Both modes default to `refine: true`.
 Request a fresh estimate if the inputs change or the 15-minute token expires.
 On HTTP 409, read the conflict message and refresh the library or storage
 preview before asking the user to confirm another change.

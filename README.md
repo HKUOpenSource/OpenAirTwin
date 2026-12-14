@@ -34,7 +34,7 @@
 ## Features
 
 - **3D City Digital Twin** — Load real-world 3D urban tiles on demand, including buildings, terrain, infrastructure, and vegetation, for site-specific ray tracing.
-- **[Global Building Data](#open-your-first-area)** — Prepare a GlobalBuildingAtlas scene on demand or cache full tiles for reuse. Keep the Hong Kong LoD3 scene available alongside it.
+- **[Global Building Data](#open-your-first-area)** — The Hong Kong scene uses Open3Dhk LoD3 models. Other regions use GlobalBuildingAtlas LoD1 models where coverage is available.
 - **Link Analysis** — Compute 3D multipath propagation between configurable Tx/Rx antenna arrays, and inspect ray geometry, received power, CIR, and power delay profiles.
 - **Mobility Simulation** — Evaluate time-varying multipath channels along 3D trajectories with synchronized per-step metrics and interactive path playback.
 - **Radio Map** — Generate terrain-following coverage and path-gain heatmaps across dense urban scenes for blockage and deployment analysis.
@@ -63,7 +63,7 @@ py -3.11 install.py --with-sample-scene
 .\.venv\Scripts\python.exe -m backend.server
 ```
 
-Open **`http://127.0.0.1:8090`** in a desktop browser with WebGL2 support (recommended viewport `≥ 1280 × 720`). By default, the server binds to `127.0.0.1` without authentication; place it behind an authenticated reverse proxy before exposing it beyond localhost.
+Open **`http://127.0.0.1:8090`** in a desktop browser with WebGL2 support (recommended viewport `≥ 1280 × 720`). The server listens on `127.0.0.1` by default. It has no built-in authentication. Use an authenticated reverse proxy for access from other machines.
 
 <a id="installation-details"></a>
 <details>
@@ -86,11 +86,10 @@ Open **`http://127.0.0.1:8090`** in a desktop browser with WebGL2 support (recom
 
 ### Updating an existing checkout
 
-Stop the server and update your checkout. If a previous Workbench build
-still passes its integrity check, the installer reuses it. Rebuild after a
-frontend update, especially if **Explore world** or **On demand** is missing.
-The same command updates the Python packages in `.venv`, including PyArrow
-and Shapely. Keep your usual `--cpu` or `--gpu` option if needed.
+Stop the server and update your checkout. Run the installer with
+`--rebuild-workbench` to rebuild the frontend and update the Python
+dependencies in `.venv`. This also refreshes the interface if **Explore world**
+or **On demand** is missing. Add `--cpu` or `--gpu` as needed.
 
 **macOS / Linux**
 
@@ -108,9 +107,9 @@ py -3.11 install.py --rebuild-workbench --no-sample-scene
 .\.venv\Scripts\python.exe -m backend.server
 ```
 
-Reload the browser after restarting. Existing scenes keep their original
-meshes. See [footprint refinement](docs/gba-buildings.md#lod1-footprint-refinement-and-quality-checks)
-to prepare a new version of a saved area.
+After the server starts, reload the browser. To apply
+[footprint refinement](docs/gba-buildings.md#lod1-footprint-refinement-and-quality-checks)
+to a saved area, prepare it again with **Refine footprints** enabled.
 
 ## Architecture
 
@@ -149,25 +148,26 @@ See [`backend/config.py`](backend/config.py) for all `OAT_*` options and validat
 
 ## GlobalBuildingAtlas Data
 
-Explore buildings outside Hong Kong with GlobalBuildingAtlas (GBA). Each
-area becomes a separate LoD1 scene built from footprints and estimated
-heights. The original Hong Kong LoD3 scene stays available.
+[GlobalBuildingAtlas (GBA)](docs/gba-buildings.md) provides building footprints
+and estimated heights. OpenAirTwin uses them to create LoD1 scenes with
+flat roofs. You can download data for a selected area or cache complete
+5° tiles for reuse.
 
 ### Open your first area
 
 1. From the entry map, choose **Explore world → New area**. Search for a
    place or enter WGS84 coordinates such as `22.543, 114.054` for Futian.
 2. Set **Radius (m)** to `500` for a 1 × 1 km square, or draw a **Rectangle**.
-   Under **Data access**, leave **On demand** selected.
+   Under **Data access**, select **On demand** (the default).
 3. Choose **Review area** and check the estimated download. Use **Edit area**
    to change the selection or access mode. Confirm with **Prepare scene**
    or **Prepare from cache** if offered.
 4. In **My scenes**, select the prepared area and choose **Switch scene**.
    On the entry map, choose **Load Selected Tiles** to enter 3D.
 
-Switching scenes resets the workspace for everyone on the server. In 3D,
-the [Basemap switch](docs/gba-buildings.md#basemap-controls) changes only
-the map display. The buildings and simulation stay in place.
+Switching scenes clears device placements and results for everyone on the
+server. The [Basemap switch](docs/gba-buildings.md#basemap-controls) shows
+or hides the map beneath the 3D buildings. It affects the display only.
 
 ### Choose how to download buildings
 
@@ -176,22 +176,24 @@ the map display. The buildings and simulation stay in place.
 | **On demand** (default) | Exploring a new area | The spatial index and matching blocks from [Source Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1). Includes ODbL footprints. |
 | **Full download** | Reusing cached tiles offline or excluding ODbL footprints | Complete files for each intersecting 5° tile from the official release. |
 
-**Review area** can fetch index data. Building downloads require confirmation.
-If an on-demand request fails, switching to **Full download** requires a new
-review and confirmation.
+**Review area** retrieves the index needed for the estimate. Each download
+mode requires confirmation. To change modes, choose **Edit area** and
+review the new estimate.
 
-In a [10 × 10 km Futian comparison](docs/gba-buildings.md#shenzhen-validation),
-the on-demand transfer used **11.00 MiB** including the index, compared with
-**4.14 GiB** for uncached full files. Both yielded 28,721 matching footprints.
-The 99.74% saving applies to that selection. Transfer sizes vary with building
-density, source versions and cache contents. See the
-[Explorer guide](docs/gba-buildings.md#global-scene-explorer) for limits,
-scene management and offline reuse.
+For a [10 × 10 km area in Futian](docs/gba-buildings.md#shenzhen-validation),
+both modes returned 28,721 matching footprints. On-demand access transferred
+**11.00 MiB** including the index, **99.74% less** than the **4.14 GiB**
+of uncached full files. Transfer sizes vary with building density, source
+version and cache contents.
+
+See the [Explorer guide](docs/gba-buildings.md#global-scene-explorer) for
+area limits, scene management and offline reuse.
 
 ### Import from the command line
 
-The CLI uses full official tiles. For a smaller transfer, use **On demand**
-in the Explorer.
+The CLI downloads complete source tiles from Hugging Face and caches them
+in `generated/gba-cache/`. A first download can range from hundreds of MB
+to several GB. This example builds an 8 × 8 km scene in central Tehran.
 
 ```bash
 ./.venv/bin/python -m backend.tools.import_gba_buildings \
@@ -204,36 +206,22 @@ if [ -f .oat-env ]; then set -a; . ./.oat-env; set +a; fi
 OAT_SCENE_ROOT="$PWD/generated/gba-scene" ./.venv/bin/python -m backend.server
 ```
 
-The tool resolves official GBA 5° tiles with the dataset's published tile index,
-downloads the required files directly from the official Hugging Face release,
-caches them under a git-ignored directory, and converts the selected footprints
-into the standard OpenAirTwin per-tile scene. Both official parts are merged by
-default: Part II (`GBA.Polygon`, CC BY-NC 4.0) and Part I
-(`GBA.ODbLPolygon`, ODbL 1.0). Part II alone can be empty in OSM-covered cities
-such as Tehran. See the [Part II example](docs/gba-buildings.md#acquisition-workflow)
-for a tested `--no-odbl` selection in Futian. The first run
-for a large city can download hundreds of MB to several GB. See
-[GlobalBuildingAtlas Building Data](docs/gba-buildings.md) for tile identifiers,
-download sizes, conversion details, the preparation/runtime-loading boundary,
-and limitations.
+The default import combines Part I (`GBA.ODbLPolygon`) and Part II
+(`GBA.Polygon`). In Tehran, most footprints come from Part I. The
+[Futian example](docs/gba-buildings.md#acquisition-workflow) shows how to
+import Part II alone with `--no-odbl`.
 
-The independent [Global Building Atlas Tile Explorer](https://dannyravi.github.io/Global-Building-Atlas-Tile-Explorer/)
-is an optional human-facing reference for locating areas and reading GBA tile
-identifiers. OpenAirTwin does not contact it at runtime.
+For GPU requirements and CPU setup, see
+[GPU compatibility](docs/gba-buildings.md#gpu-compatibility).
 
-`install.py` creates `.venv/` and `.oat-env`; if you set up Python manually,
-substitute its interpreter for `./.venv/bin/python` in the commands above. On GPUs below
-OptiX's sm_70 requirement, start with `CUDA_VISIBLE_DEVICES=""` (or run
-`install.py --cpu`) to use the CPU/LLVM backend.
-
-GBA data are **not** Apache-2.0. GBA.LoD1 and GBA.Polygon are CC BY-NC 4.0
-(non-commercial); GBA.ODbLPolygon is ODbL 1.0 and is included by default. Review
-[Scene Data and Third-Party Terms](docs/data-licenses.md) before publication or
-redistribution. No GBA datasets or generated scenes are committed here.
+**Data licenses** — GBA.LoD1 and GBA.Polygon use CC BY-NC 4.0
+(non-commercial). GBA.ODbLPolygon uses ODbL 1.0. Review the
+[scene data terms](docs/data-licenses.md) before publishing or
+redistributing a scene.
 
 ## Development
 
-Running `python3 install.py` automatically builds the production Workbench locally from a `git clone` checkout when missing (prebuilt release archives already bundle it and require only Python). Contributors modifying the frontend UI or backend solvers can run:
+Run the Workbench checks and Python tests from the repository root after installation.
 
 ```bash
 npm --prefix workbench ci && npm --prefix workbench test

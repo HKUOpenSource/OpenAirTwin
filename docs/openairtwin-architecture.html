@@ -1360,7 +1360,7 @@ html&gt;body{padding:0}&lt;/style&gt;
           id: &quot;viewer-core&quot;, label: &quot;Viewer Core&quot;, category: &quot;frontend&quot;, x: 70, y: 10,
           scopes: [&quot;frontend&quot;, &quot;link&quot;, &quot;mobility&quot;, &quot;radiomap&quot;, &quot;deepmimo&quot;, &quot;radar&quot;],
           summary: &quot;Three.js scene runtime with Layer, Primitive, Asset, and decorative basemap extension points.&quot;,
-          responsibilities: [&quot;SceneLayerManager isolates Feature layers&quot;, &quot;PrimitiveRenderer draws paths, trajectories, heatmap meshes, and ROIs&quot;, &quot;AssetManager loads GLB/PLY assets and manages reference release&quot;, &quot;ViewerBasemap keeps the generated-scene OpenFreeMap underlay outside the model group and RT scene&quot;, &quot;LoD1 shading and contact shadows use the displayed buildings without changing the simulation meshes&quot;],
+          responsibilities: [&quot;SceneLayerManager isolates Feature layers&quot;, &quot;PrimitiveRenderer draws paths, trajectories, heatmap meshes, and ROIs&quot;, &quot;AssetManager loads GLB/PLY assets and manages reference release&quot;, &quot;ViewerBasemap draws the OpenFreeMap basemap in a separate Three.js group&quot;, &quot;The viewer applies LoD1 shading and contact shadows to the displayed buildings&quot;],
           files: [&quot;backend/static/js/viewer.js&quot;, &quot;backend/static/js/viewer/layer_manager.js&quot;, &quot;backend/static/js/viewer/primitives.js&quot;, &quot;backend/static/js/viewer/asset_manager.js&quot;, &quot;backend/static/js/viewer/basemap.js&quot;, &quot;backend/static/js/viewer/lod1.js&quot;],
         },
         {
@@ -1528,7 +1528,7 @@ html&gt;body{padding:0}&lt;/style&gt;
           id: &quot;rt-scene&quot;, label: &quot;RT Runtime + Scene Core&quot;, shortLabel: &quot;RT / Scene Core&quot;, category: &quot;execution&quot;, x: 62, y: 95,
           scopes: [&quot;backend&quot;, &quot;link&quot;, &quot;mobility&quot;, &quot;radiomap&quot;, &quot;deepmimo&quot;, &quot;radar&quot;],
           summary: &quot;Ray-tracing runtime and scene generation shared by all five analysis Features, including generated GeoJSON/GBA scenes.&quot;,
-          responsibilities: [&quot;Loads the RT scene for the currently selected tiles&quot;, &quot;Maintains scene generation and the runtime lock&quot;, &quot;Publishes verified scene roots separately from Hong Kong LoD3&quot;, &quot;GlobalBuildingAtlas tiles and on-demand GeoParquet ranges share a mesh pipeline. Refinement checks overlaps and stepped roofs before publication&quot;],
+          responsibilities: [&quot;Loads the RT scene for the currently selected tiles&quot;, &quot;Maintains scene generation and the runtime lock&quot;, &quot;Publishes each validated scene in its own directory&quot;, &quot;GlobalBuildingAtlas tiles and on-demand GeoParquet ranges share a mesh pipeline. Refinement checks overlaps and stepped roofs before publication&quot;],
           files: [&quot;backend/rt/runtime.py&quot;, &quot;backend/scene/tile_scene_xml.py&quot;, &quot;backend/scene/tile_bundles.py&quot;, &quot;backend/scene/scene_catalog.py&quot;, &quot;backend/scene/geojson_buildings.py&quot;, &quot;backend/scene/gba_source.py&quot;, &quot;backend/server.py&quot;, &quot;backend/scene/gba_parquet.py&quot;, &quot;backend/scene/gba_import.py&quot;, &quot;backend/scene/lod1_quality.py&quot;, &quot;backend/scene/lod1_overlap.py&quot;, &quot;backend/scene/lod1_layers.py&quot;],
         },
         {
