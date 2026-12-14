@@ -19,6 +19,12 @@ All notable changes to OpenAirTwin are recorded here. This project follows
   Imported GBA scenes can be hidden and shown again without changing files.
 - Added scene search, sorting, display names, geographic details and a storage
   view with explicit cleanup of unreferenced GlobalBuildingAtlas cache files.
+- Added optional LoD1 footprint refinement, enabled by default for new GBA
+  scenes. The importer preserves courtyards, removes verified duplicates,
+  repairs small overlaps and builds stepped roofs for eligible groups.
+- Added **Geometry quality** to scene details. It reports mesh checks,
+  height flags and reasons for retaining overlaps. Existing scenes keep
+  their original geometry until a new version is prepared.
 - Added `backend.tools.import_gba_buildings`, which resolves official
   GlobalBuildingAtlas 5° tiles, downloads the published LoD1 height and polygon
   files directly from the official dataset distribution, caches them locally,
@@ -40,6 +46,13 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Changed
 
+- Improved LoD1 rendering with flat face normals, distinct roof and wall
+  shading, and contact shadows in Auto and Quality modes. These visual
+  effects leave the ray-tracing geometry unchanged.
+- Updated CI to exercise GBA geometry and cross-tile propagation on CPU,
+  audit npm lockfiles directly and reuse the tested tutorial build for Pages.
+- Updated the Workbench test and lint toolchain to address development
+  dependency advisories without changing production dependencies.
 - Updated `install.py` to verify `backend/static/workbench/` and build the production Workbench locally (`npm --prefix workbench ci && npm --prefix workbench run build`) when missing from a `git clone` checkout, with explicit Node.js/npm version checks, `--rebuild-workbench` / `--skip-workbench` flags, and `--doctor` validation while keeping prebuilt release archives Python-only and keeping the sample scene strictly optional.
 - Updated `backend/server.py` to return a clear HTTP `503` diagnostic page instead of silently falling back to unbuilt Vite source HTML when `backend/static/workbench/` is missing or fails integrity verification, and explicitly registered `.js`, `.mjs`, `.css`, `.svg`, `.json`, `.wasm`, and `.png` MIME types.
 - The entry map now follows generated-scene coverage bounds, default tile
@@ -48,6 +61,9 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Documentation
 
+- Added a [checkout upgrade guide](README.md#updating-an-existing-checkout),
+  a [first scene walkthrough](README.md#open-your-first-area) and a
+  [comparison of transfer sizes](docs/gba-buildings.md#shenzhen-validation).
 - Documented official GlobalBuildingAtlas acquisition, licensing, attribution, redistribution restrictions, tile identification, and runtime scene loading in [`docs/gba-buildings.md`](docs/gba-buildings.md) and [`docs/data-licenses.md`](docs/data-licenses.md).
 
 

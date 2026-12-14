@@ -71,9 +71,8 @@ UI development is contract-first. Review these specifications before changing wo
 Production mounts one React root (`app-shell`) wrapped in `<Theme theme={neutralTheme} mode="light">` via `ReactRootRegistry`, owning all shell panels, controls, DeviceBar, Right Analysis Drawer, LoadingOverlay, and Alert/Modal Dialogs. `python3 install.py` builds the production Workbench locally (`npm --prefix workbench ci && npm --prefix workbench run build`) whenever `backend/static/workbench/` is missing or invalid (use `--rebuild-workbench` to force a rebuild, `--skip-workbench` to skip, and `--doctor` to verify); if the production build is unavailable, `backend/server.py` returns an HTTP `503` diagnostic page rather than silently serving raw Vite sources. Run the Workbench toolchain with:
 
 ```bash
-cd workbench
-npm ci
-npm test   # typecheck (tsc), eslint, stylelint, prettier, vitest unit tests & verified production build
+npm --prefix workbench ci
+npm --prefix workbench test   # typecheck (tsc), eslint, stylelint, prettier, vitest unit tests & verified production build
 ```
 
 React UI components obey these ownership rules:
@@ -93,12 +92,69 @@ Backend Features live under `backend/features/`. Each Feature declares its servi
 backend/features/catalog.py
 ```
 
-Core static serving, scene selection/manifest/coverage endpoints, generated GeoJSON/GlobalBuildingAtlas scene generation, and Open3Dhk tile downloads remain server core capabilities rather than analysis Features:
+The server core owns static files, scene selection, manifests, coverage,
+Open3Dhk downloads and the [Global Scene Explorer](#global-scene-explorer).
+The five analysis Features share the active scene.
 
 - **Link** (`POST /api/link/solve`): synchronous Sionna RT `PathSolver` execution.
 - **Mobility** & **Radiomap**: shared `InProcessJobManager` queue (`/api/mobility/jobs`, `/api/radiomap/jobs`) tracking queued/running/succeeded/failed states with TTL eviction.
 - **Radar Sensing**: bounded in-memory `RadarJobManager` (`/api/radar/jobs`) combining Sionna RT 2.2.0 `RCSSolver` (target echoes, up to 4,096 samples and 512 buffered legs per scattering point) and `PathSolver` (clutter/direct paths) with OFDM + CA-CFAR post-processing, isolated 3D Viewer Layers, and 4 CC BY 4.0 drone models. Results stay in memory with no export route.
 - **DeepMIMO**: dedicated worker subprocess (`/api/deepmimo/jobs`) supporting cancellation, persistent job metadata across restarts, and ZIP download leases.
+
+### Global Scene Explorer
+
+The Explorer prepares scenes in the background. Only **Switch scene**
+changes the server's active scene. For the user workflow, see
+[GlobalBuildingAtlas building data](gba-buildings.md#global-scene-explorer).
+
+1. **Select and estimate.**
+   [SceneExplorer.tsx](../workbench/src/app-shell/SceneExplorer.tsx) sends
+   the area and access mode through [explorer-api.ts](../workbench/src/app-shell/explorer-api.ts).
+   [SceneExplorer](../backend/scene/explorer.py) checks for a prepared scene
+   or a reusable merged GeoJSON before querying either source.
+2. **Acquire data.** [gba_parquet.py](../backend/scene/gba_parquet.py) reads
+   GeoParquet metadata and requests matching byte ranges from Source
+   Cooperative. [gba_source.py](../backend/scene/gba_source.py) resolves
+   official 5° tiles for full downloads. Only the latter keeps complete
+   source files in `gba-cache/`. If a range request fails, switching to
+   a full download requires a new estimate and confirmation.
+3. **Build and publish.** [gba_import.py](../backend/scene/gba_import.py)
+   feeds both sources into [geojson_buildings.py](../backend/scene/geojson_buildings.py).
+   The importer projects EPSG:3857 coordinates into local east/north metres,
+   checks the footprints and builds the meshes and receiver index.
+   [LoD1 refinement](gba-buildings.md#lod1-footprint-refinement-and-quality-checks)
+   records both repairs and retained overlaps. After validation, the Explorer
+   moves the staged scene into `world-scenes/` under `OAT_GENERATED_ROOT`.
+4. **Activate and load.** [AppState](../backend/server.py) checks the active
+   scene version and outstanding work under the scene lock. Switching
+   invalidates the previous workspace for all clients. The reloaded entry
+   map reads the scene manifest and coverage. Loading the selected tiles
+   supplies geometry to the viewer and Sionna RT. The 3D basemap and contact
+   shadows belong to the viewer only.
+
+#### Explorer HTTP requests
+
+Use `GET /api/explorer` to read the active key, workspace `version`, scene
+library and current job. Poll this endpoint during preparation. The paths
+below are relative to `/api/explorer`. Send POST requests from the same
+origin with `Content-Type: application/json` and `X-OAT-Explorer: 1`.
+
+| Method | Path | Contract |
+| --- | --- | --- |
+| POST | `/estimate` | Send `lat`, `lon` and `radius_m` (square half-width), or `bbox` in west, south, east, north order. An existing scene returns `ready: true`. Otherwise the response includes an estimate and a temporary `token`. |
+| POST | `/prepare`, `/cancel` | Submit the estimate `token` to start preparation (HTTP 202). Cancel by job `id`. Cancellation takes effect at a checkpoint. |
+| POST | `/activate` | Send the scene `key` and current `version`. Reload after a successful switch. |
+| POST | `/rename`, `/delete`, `/hide` | Send `key`, `generation` and `version`. Renaming also requires `previous` and `label`. Use the removal action returned for the scene. |
+| POST | `/restore` | Send the removal `token` and current `version`. Explorer deletions have a 30-second undo window. Hidden imports retain their files. |
+| GET | `/storage` | Preview reclaimable cache space and read the storage `revision`. |
+| POST | `/clear-cache` | Confirm with the preview's `version` and `revision`. Refresh the preview after a conflict. |
+
+The UI sends `access: "on_demand"` by default. Omitting `access` in an API
+request selects `"full"` for compatibility with older clients. Only full
+downloads accept `include_odbl: false`. Both modes default to `refine: true`.
+Request a fresh estimate if the inputs change or the 15-minute token expires.
+On HTTP 409, read the conflict message and refresh the library or storage
+preview before asking the user to confirm another change.
 
 ## Adding a Feature
 
@@ -152,6 +208,8 @@ unavailable for the path comparison. Check the **Select CI checks** log
 for the `pages` decision.
 
 ### Commands
+
+Run these commands from the repository root after [local setup](../CONTRIBUTING.md#local-development-setup).
 
 ```bash
 # Install the pinned test runner and run the complete Python suite

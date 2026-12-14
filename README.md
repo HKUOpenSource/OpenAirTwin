@@ -34,7 +34,7 @@
 ## Features
 
 - **3D City Digital Twin** — Load real-world 3D urban tiles on demand, including buildings, terrain, infrastructure, and vegetation, for site-specific ray tracing.
-- **Global Building Data** — Build GlobalBuildingAtlas scenes from a hosted selection or the official full tiles for regions outside the bundled Hong Kong LoD3 coverage, without replacing the local high-detail pipeline.
+- **[Global Building Data](#open-your-first-area)** — Prepare a GlobalBuildingAtlas scene on demand or cache full tiles for reuse. Keep the Hong Kong LoD3 scene available alongside it.
 - **Link Analysis** — Compute 3D multipath propagation between configurable Tx/Rx antenna arrays, and inspect ray geometry, received power, CIR, and power delay profiles.
 - **Mobility Simulation** — Evaluate time-varying multipath channels along 3D trajectories with synchronized per-step metrics and interactive path playback.
 - **Radio Map** — Generate terrain-following coverage and path-gain heatmaps across dense urban scenes for blockage and deployment analysis.
@@ -78,6 +78,7 @@ Open **`http://127.0.0.1:8090`** in a desktop browser with WebGL2 support (recom
 - **Installer flags (`python3 install.py --help`):** `--with-sample-scene` / `--no-sample-scene`, `--rebuild-workbench` / `--skip-workbench`, `--cpu`, `--gpu <index-or-uuid>`, `--yes`, `--doctor`, `--recreate-venv`, and `--dry-run`.
 - **Troubleshooting:**
   - Run `python3 install.py --doctor` if CUDA or LLVM initialization fails.
+  - If `npm ci` reports `EACCES` inside the npm cache, point `npm_config_cache` at a writable directory for this shell and rerun the installer.
   - Select and load at least one scene tile (`11_SW_7A-D`) in **Map** if solver controls appear disabled.
   - Source `.oat-env` (or `.oat-env.ps1` on Windows) before starting the server.
 
@@ -148,22 +149,49 @@ See [`backend/config.py`](backend/config.py) for all `OAT_*` options and validat
 
 ## GlobalBuildingAtlas Data
 
-GlobalBuildingAtlas (GBA) is a complementary global building source for regions
-outside the bundled Hong Kong LoD3 scene. It is loaded into a separate, dedicated
-scene root. The bundled `scene/` remains available.
+Explore buildings outside Hong Kong with GlobalBuildingAtlas (GBA). Each
+area becomes a separate LoD1 scene built from footprints and estimated
+heights. The original Hong Kong LoD3 scene stays available.
 
-From the entry map, click **Explore world**, search for a place or enter
-WGS84 coordinates, and select a square or rectangle. **On demand** uses
-[Taylor Geospatial’s conversion on Source Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1).
-**Review area** reads its spatial index and shows the remaining download.
-Choose **Full download** for official files, offline cache reuse or excluding
-ODbL footprints. Each mode requires explicit confirmation. Open the prepared
-scene from **My scenes**. Switching
-resets the workspace for the shared server. See the
-[Explorer workflow](docs/gba-buildings.md#global-scene-explorer) for limits
-and caching.
+### Open your first area
 
-For a scripted import, use the CLI.
+1. From the entry map, choose **Explore world → New area**. Search for a
+   place or enter WGS84 coordinates such as `22.543, 114.054` for Futian.
+2. Set **Radius (m)** to `500` for a 1 × 1 km square, or draw a **Rectangle**.
+   Under **Data access**, leave **On demand** selected.
+3. Choose **Review area** and check the estimated download. Use **Edit area**
+   to change the selection or access mode. Confirm with **Prepare scene**
+   or **Prepare from cache** if offered.
+4. In **My scenes**, select the prepared area and choose **Switch scene**.
+   On the entry map, choose **Load Selected Tiles** to enter 3D.
+
+Switching scenes resets the workspace for everyone on the server. In 3D,
+the [Basemap switch](docs/gba-buildings.md#basemap-controls) changes only
+the map display. The buildings and simulation stay in place.
+
+### Choose how to download buildings
+
+| Data access | Best for | What the server retrieves |
+| --- | --- | --- |
+| **On demand** (default) | Exploring a new area | The spatial index and matching blocks from [Source Cooperative](https://source.coop/tge-labs/globalbuildingatlas-lod1). Includes ODbL footprints. |
+| **Full download** | Reusing cached tiles offline or excluding ODbL footprints | Complete files for each intersecting 5° tile from the official release. |
+
+**Review area** can fetch index data. Building downloads require confirmation.
+If an on-demand request fails, switching to **Full download** requires a new
+review and confirmation.
+
+In a [10 × 10 km Futian comparison](docs/gba-buildings.md#shenzhen-validation),
+the on-demand transfer used **11.00 MiB** including the index, compared with
+**4.14 GiB** for uncached full files. Both yielded 28,721 matching footprints.
+The 99.74% saving applies to that selection. Transfer sizes vary with building
+density, source versions and cache contents. See the
+[Explorer guide](docs/gba-buildings.md#global-scene-explorer) for limits,
+scene management and offline reuse.
+
+### Import from the command line
+
+The CLI uses full official tiles. For a smaller transfer, use **On demand**
+in the Explorer.
 
 ```bash
 ./.venv/bin/python -m backend.tools.import_gba_buildings \
@@ -182,7 +210,8 @@ caches them under a git-ignored directory, and converts the selected footprints
 into the standard OpenAirTwin per-tile scene. Both official parts are merged by
 default: Part II (`GBA.Polygon`, CC BY-NC 4.0) and Part I
 (`GBA.ODbLPolygon`, ODbL 1.0). Part II alone can be empty in OSM-covered cities
-such as Tehran; pass `--no-odbl` for a lighter Part II-only scene. The first run
+such as Tehran. See the [Part II example](docs/gba-buildings.md#acquisition-workflow)
+for a tested `--no-odbl` selection in Futian. The first run
 for a large city can download hundreds of MB to several GB. See
 [GlobalBuildingAtlas Building Data](docs/gba-buildings.md) for tile identifiers,
 download sizes, conversion details, the preparation/runtime-loading boundary,
