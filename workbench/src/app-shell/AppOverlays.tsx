@@ -15,8 +15,10 @@ import type {
 
 export function LoadingOverlay({
   loading,
+  tileLoadBusy,
 }: {
   readonly loading: LoadingOverlayState;
+  readonly tileLoadBusy: boolean;
 }) {
   const dispatch = useUiCommand();
   return (
@@ -24,6 +26,8 @@ export function LoadingOverlay({
       id="loadingScreen"
       className="oat-loading-overlay"
       data-testid="loading-overlay"
+      data-scene-preview={loading.scenePreview}
+      data-tile-loading={tileLoadBusy}
       data-hidden={!loading.visible}
       aria-hidden={!loading.visible}
       role="status"

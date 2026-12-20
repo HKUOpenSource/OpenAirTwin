@@ -9,7 +9,8 @@ from threading import Lock, Thread
 from time import perf_counter
 import traceback
 
-from backend.rt.common import build_scene, create_planar_array
+from backend import config
+from backend.rt.common import build_scene, create_planar_array, reset_scene_defaults
 from backend.scene.tile_scene_xml import TileSceneXmlBuilder, TileSceneXmlResult
 
 
@@ -50,22 +51,59 @@ def require_scene_generation(rt_runtime, expected_generation: int | None) -> Non
 
 
 @dataclass
+class _LoadedScene:
+    scene: object
+    builder: TileSceneXmlBuilder
+    selection: TileSceneXmlResult
+    mesh_signature: tuple | None
+    geometry_id: int
+
+    def reusable(self, builder: TileSceneXmlBuilder) -> bool:
+        # Radar edits replace the underlying Mitsuba scene. Never retain an
+        # edited scene or devices left behind by an interrupted solver.
+        return (
+            self.builder is builder
+            and self.mesh_signature is not None
+            and self.geometry_id == id(getattr(self.scene, "mi_scene", None))
+            and not getattr(self.scene, "transmitters", None)
+            and not getattr(self.scene, "receivers", None)
+            and not getattr(self.scene, "sensing_targets", None)
+        )
+
+
+@dataclass
 class RTRuntime:
     default_frequency_hz: float
     scene_builder: TileSceneXmlBuilder
     scene_loader: Callable[[Path, float], object] = build_scene
+    standby_mesh_bytes: int = config.RT_STANDBY_MESH_BYTES
     lock: Lock = field(default_factory=Lock, init=False)
     load_lock: Lock = field(default_factory=Lock, init=False)
-    scene: object | None = field(default=None, init=False)
+    _active: _LoadedScene | None = field(default=None, init=False)
+    _standby: _LoadedScene | None = field(default=None, init=False)
+    cache_hit: bool = field(default=False, init=False)
     status: str = field(default="empty", init=False)
     message: str = field(default="No Sionna RT tiles selected", init=False)
     generation: int = field(default=0, init=False)
-    active_tile_ids: tuple[str, ...] = field(default_factory=tuple, init=False)
     requested_tile_ids: tuple[str, ...] = field(default_factory=tuple, init=False)
-    active_scene_xml: Path | None = field(default=None, init=False)
-    active_shape_count: int = field(default=0, init=False)
     requested_shape_count: int = field(default=0, init=False)
     preload_seconds: float | None = field(default=None, init=False)
+
+    @property
+    def scene(self):
+        return self._active.scene if self._active else None
+
+    @property
+    def active_tile_ids(self) -> tuple[str, ...]:
+        return self._active.selection.tile_ids if self._active else ()
+
+    @property
+    def active_scene_xml(self) -> Path | None:
+        return self._active.selection.path if self._active else None
+
+    @property
+    def active_shape_count(self) -> int:
+        return self._active.selection.shape_count if self._active else 0
 
     def __post_init__(self) -> None:
         print(
@@ -82,6 +120,7 @@ class RTRuntime:
             "generation": int(self.generation),
             "message": self.message,
             "preload_seconds": self.preload_seconds,
+            "cache_hit": self.cache_hit,
             "scene_xml": None if self.active_scene_xml is None else str(self.active_scene_xml),
             "shape_count": int(self.active_shape_count),
             "requested_shape_count": int(self.requested_shape_count),
@@ -96,22 +135,44 @@ class RTRuntime:
             if self.status == "loading" or self.load_lock.locked():
                 raise SceneNotReady("busy", "Wait for the current scene to finish loading.")
             self.generation += 1
-            release = self.scene is not None
+            release = self._active is not None or self._standby is not None
             self.scene_builder = builder
-            self.scene = None
-            self.active_tile_ids = self.requested_tile_ids = ()
-            self.active_shape_count = self.requested_shape_count = 0
-            self.active_scene_xml = self.preload_seconds = None
+            self._active = self._standby = None
+            self.cache_hit = False
+            self.requested_tile_ids = ()
+            self.requested_shape_count = 0
+            self.preload_seconds = None
             self.status = "empty"
             self.message = "No Sionna RT tiles selected"
         if release:
             self._flush_runtime_memory()
 
+    def _rotate_scenes(self, tile_ids: tuple[str, ...]) -> tuple[_LoadedScene | None, bool]:
+        """Detach a potential hit and retain at most one clean scene under the runtime lock."""
+        candidate = None
+        if self._standby and self._standby.selection.tile_ids == tile_ids:
+            candidate, self._standby = self._standby, None
+
+        release = False
+        if self._active:
+            if self._active.reusable(self.scene_builder):
+                release = self._standby is not None
+                self._standby = self._active
+            else:
+                release = True
+            self._active = None
+        if self._standby and self._standby.builder is not self.scene_builder:
+            self._standby = None
+            release = True
+        return candidate, release
+
     def request_scene_selection(self, tile_ids: object) -> dict:
         with self.lock:
-            normalized_tile_ids = self.scene_builder.normalize_tile_ids(tile_ids)
-            normalized_tile_ids = tuple(normalized_tile_ids)
-            if self.status == "ready" and normalized_tile_ids == self.active_tile_ids:
+            normalized_tile_ids = tuple(self.scene_builder.normalize_tile_ids(tile_ids))
+            if (
+                self._active and self._active.builder is self.scene_builder
+                and normalized_tile_ids == self.active_tile_ids
+            ):
                 self.requested_tile_ids = self.active_tile_ids
                 return self._status_dict_unlocked()
             if self.status == "loading" and normalized_tile_ids == self.requested_tile_ids:
@@ -122,26 +183,24 @@ class RTRuntime:
             self.requested_tile_ids = normalized_tile_ids
             self.requested_shape_count = self.scene_builder.shape_count_for_tiles(normalized_tile_ids)
             self.preload_seconds = None
-            self.active_scene_xml = None
-            self.active_shape_count = 0
-            self.scene = None
-            self.active_tile_ids = ()
+            self.cache_hit = False
 
             if not normalized_tile_ids:
+                self._active = self._standby = None
                 self.status = "empty"
                 self.message = "No Sionna RT tiles selected"
-                status = self._status_dict_unlocked()
             else:
+                candidate, release = self._rotate_scenes(normalized_tile_ids)
                 self.status = "loading"
                 self.message = f"Load scene for {len(normalized_tile_ids)} tile(s)"
-                status = self._status_dict_unlocked()
+            status = self._status_dict_unlocked()
 
-        self._flush_runtime_memory()
-
-        if normalized_tile_ids:
+        if not normalized_tile_ids:
+            self._flush_runtime_memory()
+        else:
             worker = Thread(
                 target=self._load_selection,
-                args=(generation, tuple(normalized_tile_ids)),
+                args=(generation, normalized_tile_ids, candidate, release),
                 daemon=True,
             )
             worker.start()
@@ -175,63 +234,69 @@ class RTRuntime:
         if rx_array is not None:
             self.set_rx_array(rx_array)
 
-    def _load_selection(self, generation: int, tile_ids: tuple[str, ...]) -> None:
+    def _load_selection(
+        self, generation: int, tile_ids: tuple[str, ...], candidate: _LoadedScene | None, release: bool,
+    ) -> None:
         with self.load_lock:
             if generation != self.generation:
                 return
 
-            xml_result: TileSceneXmlResult | None = None
-            loaded_scene = None
             started_at = perf_counter()
+            builder = self.scene_builder
             try:
-                xml_result = self.scene_builder.write_selection(tile_ids)
-                loaded_scene = self.scene_loader(xml_result.path, self.default_frequency_hz)
+                signature = builder.mesh_signature(tile_ids, self.standby_mesh_bytes)
+                if (
+                    candidate is not None and candidate.reusable(builder)
+                    and candidate.mesh_signature == signature and candidate.selection.path.is_file()
+                ):
+                    loaded = candidate
+                    if self.scene_loader is build_scene:
+                        reset_scene_defaults(loaded.scene, self.default_frequency_hz)
+                else:
+                    if release or candidate is not None:
+                        candidate = None
+                        self._flush_runtime_memory(keep_kernels=True)
+                    selection = builder.write_selection(tile_ids)
+                    scene = self.scene_loader(selection.path, self.default_frequency_hz)
+                    loaded = _LoadedScene(scene, builder, selection, signature, id(getattr(scene, "mi_scene", None)))
+                hit = loaded is candidate
                 elapsed = perf_counter() - started_at
             except Exception as exc:
                 traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
-                if generation == self.generation:
-                    with self.lock:
-                        if generation == self.generation:
-                            self.scene = None
-                            self.active_tile_ids = ()
-                            self.active_scene_xml = None
-                            self.active_shape_count = 0
-                            self.preload_seconds = None
-                            self.status = "failed"
-                            self.message = str(exc) or "Sionna RT scene failed to load"
-                    self._flush_runtime_memory()
-                return
-
-            if generation != self.generation:
-                loaded_scene = None
-                self._flush_runtime_memory()
+                with self.lock:
+                    if generation == self.generation:
+                        self.status = "failed"
+                        self.message = str(exc) or "Sionna RT scene failed to load"
+                self._flush_runtime_memory(keep_kernels=True)
                 return
 
             with self.lock:
-                if generation != self.generation:
-                    loaded_scene = None
-                    self._flush_runtime_memory()
-                    return
-                self.scene = loaded_scene
-                self.status = "ready"
-                self.message = f"Sionna RT scene ready for {len(tile_ids)} tile(s)"
-                self.active_tile_ids = tile_ids
-                self.active_scene_xml = xml_result.path
-                self.active_shape_count = xml_result.shape_count
-                self.preload_seconds = elapsed
+                stale = generation != self.generation
+                if not stale:
+                    self._active = loaded
+                    self.cache_hit = hit
+                    self.status = "ready"
+                    self.message = f"Sionna RT scene ready for {len(tile_ids)} tile(s)"
+                    self.preload_seconds = elapsed
+
+            if stale:
+                loaded = candidate = scene = None
+                self._flush_runtime_memory(keep_kernels=True)
+                return
 
             print(
-                f"[rt] scene_preload elapsed={elapsed:.3f}s "
-                f"tiles={','.join(tile_ids)} shapes={xml_result.shape_count} scene_xml={xml_result.path}",
+                f"[rt] scene_preload elapsed={elapsed:.3f}s cache_hit={hit} "
+                f"tiles={','.join(tile_ids)} shapes={loaded.selection.shape_count} scene_xml={loaded.selection.path}",
                 flush=True,
             )
 
-    def _flush_runtime_memory(self) -> None:
+    def _flush_runtime_memory(self, *, keep_kernels: bool = False) -> None:
         gc.collect()
         try:
             import drjit as dr
 
             dr.flush_malloc_cache()
-            dr.flush_kernel_cache()
+            if not keep_kernels:
+                dr.flush_kernel_cache()
         except Exception:
             return

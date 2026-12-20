@@ -67,6 +67,30 @@ def write_per_tile_xml(scene_root: Path) -> None:
 
 
 class TileSceneXmlBuilderTests(unittest.TestCase):
+    def test_batches_keep_ply_order_and_leave_custom_shapes_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            write_per_tile_xml(root)
+            tile = root / "tiles" / "TILE_A.xml"
+            source = ET.parse(tile).getroot()
+            template, terrain = list(source)
+            source.clear()
+            for index in range(66):
+                shape = ET.fromstring(ET.tostring(template))
+                shape.set("id", f"part_{index}")
+                source.append(shape)
+            ET.SubElement(source[-1], "transform", name="to_world")
+            source.append(terrain)
+            ET.ElementTree(source).write(tile)
+
+            result = TileSceneXmlBuilder(root, root / "generated").write_selection(["TILE_A"])
+            generated = ET.parse(result.path)
+            self.assertEqual(result.shape_count, 67)
+            self.assertEqual(len(generated.findall("./shape[@type='merge']")), 2)
+            self.assertEqual([s.get("id") for s in generated.findall(".//shape[@type='ply']")],
+                             [s.get("id") for s in source])
+            self.assertIsNotNone(generated.find("./shape[@id='part_65']/transform"))
+
     def test_single_tile_selection_contains_only_that_tile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             scene_root = Path(tmp_dir)
@@ -195,6 +219,62 @@ class SceneManifestSourceTests(unittest.TestCase):
 
 
 class LazyRTRuntimeTests(unittest.TestCase):
+    def cache_runtime(self, **options):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        write_per_tile_xml(root)
+        for tile in (root / "tiles").glob("*.xml"):
+            for filename in ET.parse(tile).findall(".//string[@name='filename']"):
+                path = root / filename.get("value")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"mesh")
+        builder = TileSceneXmlBuilder(root, root / "generated")
+        return RTRuntime(3.5e9, builder, scene_loader=lambda *_: SimpleNamespace(), **options)
+
+    def select(self, runtime, *tiles):
+        runtime.request_scene_selection(tiles)
+        return self.wait_for_ready(runtime)
+
+    def test_return_reuses_last_scene_with_a_new_generation_and_clear_purges_it(self):
+        runtime = self.cache_runtime()
+        first = self.select(runtime, "TILE_A", "TILE_B")
+        scene = runtime.scene
+        self.select(runtime, "TILE_B")
+        back = self.select(runtime, "TILE_B", "TILE_A", "TILE_A")
+        self.assertTrue(back["cache_hit"])
+        self.assertIs(runtime.scene, scene)
+        self.assertEqual(back["generation"], first["generation"] + 2)
+        self.assertEqual(back["shape_count"], 3)
+        runtime.request_scene_selection([])
+        self.assertFalse(self.select(runtime, "TILE_B")["cache_hit"])
+        self.assertFalse(self.select(runtime, "TILE_A", "TILE_B")["cache_hit"])
+
+    def test_standby_is_bounded_and_checks_sources(self):
+        runtime = self.cache_runtime()
+        self.select(runtime, "TILE_A")
+        self.select(runtime, "TILE_B")
+        self.select(runtime, "TILE_A", "TILE_B")
+        self.assertFalse(self.select(runtime, "TILE_A")["cache_hit"])
+        self.select(runtime, "TILE_B")
+        root = runtime.scene_builder.scene_root
+        (root / "meshes/TILE_A/BUILDING/a_building_1.ply").write_bytes(b"changed")
+        self.assertFalse(self.select(runtime, "TILE_A")["cache_hit"])
+        runtime.scene_builder = TileSceneXmlBuilder(root, root / "generated")
+        self.assertFalse(self.select(runtime, "TILE_B")["cache_hit"])
+
+    def test_rejects_oversized_edited_or_dirty_scenes(self):
+        for case in ("budget", "geometry", "transmitter"):
+            with self.subTest(case=case):
+                runtime = self.cache_runtime(standby_mesh_bytes=5 if case == "budget" else 100)
+                self.select(runtime, "TILE_A")
+                if case == "geometry":
+                    runtime.scene.mi_scene = object()
+                elif case == "transmitter":
+                    runtime.scene.transmitters = {"tx": object()}
+                self.select(runtime, "TILE_B")
+                self.assertFalse(self.select(runtime, "TILE_A")["cache_hit"])
+
     def wait_for_ready(self, runtime: RTRuntime, timeout: float = 2.0) -> dict:
         deadline = time.time() + timeout
         while time.time() < deadline:

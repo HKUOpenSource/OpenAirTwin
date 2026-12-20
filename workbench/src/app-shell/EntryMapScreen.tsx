@@ -52,7 +52,7 @@ export function EntryMapScreen({
     };
   }, [hosts]);
 
-  const hidden = shell.screen !== "entry";
+  const hidden = shell.screen !== "entry" || !!shell.loading.scenePreview;
   const { entry } = shell;
 
   return (

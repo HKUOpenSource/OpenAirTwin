@@ -469,19 +469,26 @@ refinement setting.
 
 ### LoD1 display
 
-In both lightweight and standard materials, GBA buildings use flat face
-normals, lighter roofs and slightly darker walls near the ground. The
-3D map uses muted colours for roads, parks and water. The 2D tile selector
-shows labels, points of interest and building outlines.
+GBA scenes use matte white facades, bright roofs and cooler shadow tones.
+Open the FPS panel to choose **09:00**, **12:00** or **15:00**. The light
+uses approximate equinox solar time at the scene latitude, clamped to
+±65° to limit grazing shadows. These presets do not use civil time or a
+weather service.
 
-On WebGL 2, **Auto** and **Quality** draw soft contact shadows under
-buildings on the ground or basemap. The shadows use one single-channel
-texture up to 2048 × 2048 pixels and appear softer over large areas.
-Hiding buildings also hides their shadows. **Fast** uses flat shading
-and releases the shadow texture.
+On WebGL 2, **Auto** and **Quality** bake overhead and sun-facing height
+maps (up to 2048 × 2048 each) when the selection or sun changes. Buildings
+cast shadows on each other and on the street map or fallback ground.
+Hiding buildings hides their shadows. **Fast** releases both height maps.
 
-Shading and contact shadows are visual effects. Sionna RT calculates
-propagation from the scene geometry and radio materials.
+With **Basemap** on, **Sky and city background** adds a sky and loads a
+wider OpenFreeMap snapshot after the main map is ready. The teal perimeter
+marks the selected tiles. Outside it, up to 3,600 approximate blocks follow
+vector building footprints. Sparse data or zoomed-out views can leave only
+streets and water. The viewer skips the outer map above 32 selected tiles
+or if its extent would cross the date line or exceed ±85° latitude.
+
+The background is display-only. Picking, camera framing and Sionna RT
+continue to use the original scene. The 2D selector keeps its own style.
 
 ### Basemap controls
 

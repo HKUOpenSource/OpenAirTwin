@@ -43,6 +43,7 @@ export interface EntryTooltipState {
 
 export interface LoadingOverlayState {
   readonly visible: boolean;
+  readonly scenePreview?: boolean;
   readonly title: string;
   readonly message: string;
   readonly percent: number;
@@ -89,6 +90,12 @@ export interface ShellSnapshot {
   readonly performance: {
     readonly visible: boolean;
     readonly mode: "auto" | "quality" | "fast";
+    readonly hk?: {
+      readonly sun: "morning" | "noon" | "afternoon";
+      readonly context: boolean;
+      readonly atlas?: boolean;
+      readonly hasContext: boolean;
+    } | null;
     readonly lightweightMaterials: boolean;
     readonly basemapVisible: boolean | null;
     readonly basemapStatus: "idle" | "loading" | "ready" | "failed";

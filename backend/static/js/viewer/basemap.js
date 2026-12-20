@@ -1,5 +1,7 @@
 import * as THREE from "/lib/three.module.js";
 
+import {AtlasContext, cityFrame, cityBlocks} from "/js/viewer/atlas_context.js";
+
 const BASEMAP_STYLE = "https://tiles.openfreemap.org/styles/bright";
 const BASEMAP_ELEVATION_M = 0.02;
 const SNAPSHOT_MAX_SIZE = 1536;
@@ -84,6 +86,8 @@ export class ViewerBasemap {
   constructor({scene, renderer, contacts, appearance = "original"} = {}) {
     this.appearance = appearance;
     this.contacts = contacts;
+    this.showCity = true;
+    this.cityPending = false;
     this.scene = scene;
     this.renderer = renderer;
     this.group = new THREE.Group();
@@ -125,8 +129,32 @@ export class ViewerBasemap {
     if (this.status === "failed") this.#ensurePlanes();
   }
 
+  setCityAppearance(enabled, sun) {
+    this.showCity = enabled;
+    this.sun = sun;
+    this.#syncCity();
+  }
+
+  #syncCity() {
+    const city = this.city;
+    if (!city) return;
+    if (this.sun) city.sun.value.copy(this.sun);
+    city.group.visible = this.showCity && this.group.visible;
+    const {frame, vector} = this.selection;
+    if (!city.group.visible || !frame || !vector || this.cityPending || city.ground) return;
+    this.cityPending = true;
+    this.#snapshot(frame.bounds, this.selection, frame).then((snapshot) => {
+      if (this.city === city && snapshot) city.populate(frame, snapshot.canvas, snapshot.blocks);
+    }).catch((error) => {
+      if (this.city === city) console.warn("City background unavailable", error);
+    }).finally(() => {
+      if (this.city === city) this.cityPending = false;
+    });
+  }
+
   setVisible(visible) {
     this.group.visible = Boolean(visible);
+    this.#syncCity();
     this.#syncAttribution();
     if (this.group.visible) {
       this.#ensurePlanes();
@@ -138,12 +166,64 @@ export class ViewerBasemap {
     this.#syncAttribution();
   }
 
+  setHongKongCredits(active, context) {
+    this.hkCredits = active;
+    const element = this.#ensureAttribution();
+    if (active && !this.credits) {
+      element.classList.add("hk-credits");
+      document.querySelector(".oat-center-stage")?.appendChild(element);
+      element.innerHTML = `
+        <details>
+          <summary aria-label="Data sources" title="Data sources">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+              <circle cx="10" cy="10" r="8"/>
+              <path d="M10 9v5M10 6v1" stroke-linecap="round"/>
+            </svg>
+          </summary>
+          <div>
+            <a href="https://www.landsd.gov.hk/en/survey-mapping/mapping/3d-mapping.html" target="_blank" rel="noreferrer">Open3Dhk</a> © Lands Department, HKSAR Government / CSDI
+            <div class="hk-context-credits">${ATTRIBUTION_HTML} contributors<br>
+              <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Terrain · Mapzen / USGS / NOAA</a>
+            </div>
+          </div>
+        </details>`;
+      const credits = element.querySelector("details");
+      credits.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && credits.open) {
+          event.stopPropagation();
+          credits.open = false;
+          credits.querySelector("summary").focus();
+        }
+      });
+      this.credits = credits;
+    } else if (!active && this.credits) {
+      clearTimeout(this.creditTimer);
+      this.credits = null;
+      element.classList.remove("hk-credits");
+      element.innerHTML = ATTRIBUTION_HTML;
+      document.body.appendChild(element);
+    }
+    if (this.credits) this.credits.querySelector(".hk-context-credits").hidden = !context;
+    this.#syncAttribution();
+  }
+
   #syncAttribution() {
-    const shouldShow = this.attributionVisible && this.group.visible && this.active;
+    const shouldShow = Boolean(this.attributionVisible && (this.hkCredits || (this.group.visible && this.active)));
     if (!shouldShow && !this.attribution) {
       return;
     }
-    this.#ensureAttribution().classList.toggle("hidden", !shouldShow);
+    const element = this.#ensureAttribution();
+    const wasVisible = !element.classList.contains("hidden");
+    element.classList.toggle("hidden", !shouldShow);
+    if (this.credits && wasVisible !== shouldShow) {
+      clearTimeout(this.creditTimer);
+      this.credits.open = shouldShow;
+      if (shouldShow) {
+        this.creditTimer = setTimeout(() => {
+          if (!element.matches(":hover, :focus-within")) this.credits.open = false;
+        }, 5000);
+      }
+    }
   }
 
   #clearPlanes() {
@@ -158,13 +238,18 @@ export class ViewerBasemap {
 
   clear() {
     this.selection = null;
+    this.city?.dispose();
+    this.city = null;
+    this.cityPending = false;
     this.#clearPlanes();
     this.active = false;
     this.#syncAttribution();
   }
 
-  async #snapshot(bounds, selection) {
+  async #snapshot(bounds, selection, frame = null) {
     const key = [
+      // Equal extents can contain different selections, e.g. sparse tiles.
+      frame ? JSON.stringify(frame.cuts) : "ground",
       bounds.west.toFixed(6),
       bounds.east.toFixed(6),
       bounds.south.toFixed(6),
@@ -176,13 +261,27 @@ export class ViewerBasemap {
     }
     const {renderBasemapSnapshot} = await import("/@oat/runtime/entry-basemap.ts");
     if (selection !== this.selection) return null;
-    const snapshot = await renderBasemapSnapshot({
+    const snapshot = {};
+    let features;
+    snapshot.canvas = await renderBasemapSnapshot({
       style: BASEMAP_STYLE,
       bounds,
       maxSize: SNAPSHOT_MAX_SIZE,
       appearance: this.appearance,
+      inspectMap: (map) => {
+        if (this.appearance !== "ground" || selection !== this.selection) return;
+        const vector = Object.entries(map.getStyle().sources).find(([, src]) => src.type === "vector");
+        snapshot.vector = Boolean(vector);
+        if (frame) {
+          features = vector ? map.querySourceFeatures(vector[0], {sourceLayer: "building"}) : [];
+        }
+      },
     });
     if (selection !== this.selection) return null;
+    if (frame) {
+      snapshot.blocks = await cityBlocks(features, frame, () => selection !== this.selection);
+      if (selection !== this.selection) return null;
+    }
     this.snapshotCache.set(key, snapshot);
     while (this.snapshotCache.size > 4) {
       const oldest = this.snapshotCache.keys().next().value;
@@ -259,7 +358,13 @@ export class ViewerBasemap {
       return false;
     }
 
-    const texture = new THREE.CanvasTexture(snapshot);
+    if (this.appearance === "ground") {
+      this.city = new AtlasContext(this.scene);
+      selection.frame = cityFrame(tasks, wgs84Union);
+      selection.vector = snapshot.vector;
+      this.#syncCity();
+    }
+    const texture = new THREE.CanvasTexture(snapshot.canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = Math.min(
       8,
@@ -294,6 +399,7 @@ export class ViewerBasemap {
   }
 
   dispose() {
+    clearTimeout(this.creditTimer);
     this.clear();
     this.snapshotCache.clear();
     this.scene.remove(this.group);

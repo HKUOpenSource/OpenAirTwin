@@ -103,7 +103,10 @@ export function AppShell({
       <EntryMapScreen shell={shell} hosts={hosts} />
 
       {/* Global Modal Loading Overlay & Alert/Confirm Dialog */}
-      <LoadingOverlay loading={shell.loading} />
+      <LoadingOverlay
+        loading={shell.loading}
+        tileLoadBusy={shell.tileLoadBusy}
+      />
       <AppAlertDialog dialog={shell.dialog} />
     </div>
   );

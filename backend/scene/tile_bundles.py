@@ -28,6 +28,7 @@ _GLB_BIN_CHUNK = 0x004E4942
 _GL_ARRAY_BUFFER = 34962
 _GL_ELEMENT_ARRAY_BUFFER = 34963
 _GL_FLOAT = 5126
+_GL_UNSIGNED_SHORT = 5123
 _GL_UNSIGNED_INT = 5125
 _BUNDLE_SOURCE_MANIFEST_VERSION = 2
 _TRIANGLE_DEDUP_QUANTIZATION_M = 1e-5
@@ -271,6 +272,10 @@ def _resolve_source_path(scene_root: Path, relative_path: str) -> tuple[Path, st
     return source_path, normalized_relative_path
 
 
+def _is_hong_kong_bundle(bundle: TileBundleRecord) -> bool:
+    return bool(re.fullmatch(r"\d+_[NS][EW]_\d+[A-D]", bundle.tile))
+
+
 def _bundle_source_manifest(scene_root: Path, bundle: TileBundleRecord) -> dict:
     sources = []
     for relative_path in bundle.source_relative_paths:
@@ -280,6 +285,7 @@ def _bundle_source_manifest(scene_root: Path, bundle: TileBundleRecord) -> dict:
         sources.append({"path": normalized_relative_path, **_source_fingerprint(source_path)})
     return {
         "version": _BUNDLE_SOURCE_MANIFEST_VERSION,
+        **({"compact_geometry": 1} if _is_hong_kong_bundle(bundle) else {}),
         "bundle_id": bundle.bundle_id,
         "sources": sources,
     }
@@ -352,12 +358,19 @@ def _build_tile_bundle(scene_root: Path, bundle: TileBundleRecord, bundle_path: 
 
     vertices = np.empty((total_vertices, 3), dtype=np.float32)
     triangle_blocks: list[np.ndarray] = []
+    facade_ranges = []
 
     vertex_offset = 0
     for mesh_path, header in zip(mesh_paths, headers):
         mesh_vertices, triangles = _read_source_mesh(mesh_path, header)
         next_offset = vertex_offset + header.vertex_count
         vertices[vertex_offset:next_offset] = mesh_vertices
+        # Vertex order survives triangle deduplication. Keep split parts of the
+        # same Open3Dhk building on one palette without splitting draw calls.
+        if source_manifest.get("compact_geometry") and bundle.category == "BUILDING" and header.vertex_count:
+            building = re.sub(r"__part_\d+$", "", mesh_path.stem)
+            tint = hashlib.sha256(building.encode()).digest()[0]
+            facade_ranges.append((next_offset, tint))
 
         shifted_triangles = triangles + vertex_offset
         triangle_blocks.append(shifted_triangles)
@@ -365,7 +378,63 @@ def _build_tile_bundle(scene_root: Path, bundle: TileBundleRecord, bundle_path: 
         vertex_offset = next_offset
 
     merged_triangles = np.concatenate(triangle_blocks, axis=0) if triangle_blocks else np.empty((0, 3), dtype=np.uint32)
+    del triangle_blocks
     merged_triangles = _deduplicate_triangles(vertices, merged_triangles)
+    # Only omit normals when no corner is shared by two faces in the source.
+    # Smooth meshes must retain the original area-weighted vertex normals.
+    if source_manifest.get("compact_geometry") and np.bincount(merged_triangles.ravel()).max(initial=0) <= 1:
+        vertices, merged_triangles, facade_ranges = _index_flat_mesh(
+            vertices, merged_triangles, facade_ranges,
+        )
+        normals = None
+    else:
+        normals = _vertex_normals(vertices, merged_triangles)
+    total_vertices = len(vertices)
+    total_faces = int(merged_triangles.shape[0])
+
+    bundle_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = bundle_path.with_name(f"{bundle_path.name}.{uuid4().hex}.tmp")
+    try:
+        with open(temp_path, "wb") as handle:
+            handle.write(_build_glb_blob(bundle, vertices, normals, merged_triangles, facade_ranges))
+        temp_path.replace(bundle_path)
+        _write_bundle_source_manifest(bundle_path, source_manifest)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+    return total_vertices, total_faces
+
+
+def _index_flat_mesh(
+    vertices: np.ndarray, triangles: np.ndarray, facade_ranges: list[tuple[int, int]],
+) -> tuple[np.ndarray, np.ndarray, list[tuple[int, int]]]:
+    """Weld bit-identical positions without moving corners or changing face order."""
+    # Keep separate building attributes even at coincident party walls.
+    remap = np.empty(len(vertices), dtype=np.uint32)
+    blocks = []
+    ranges = []
+    start = count = 0
+    for end, tint in facade_ranges or [(len(vertices), 0)]:
+        block = vertices[start:end]
+        data = block.view(np.uint32)
+        keys = data.view(np.dtype((np.void, data.strides[0]))).ravel()
+        _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
+        # First-use order keeps nearby triangles close in the vertex buffer.
+        order = first.argsort()
+        ids = np.empty(len(order), dtype=np.uint32)
+        ids[order] = np.arange(count, count + len(order), dtype=np.uint32)
+        remap[start:end] = ids[inverse]
+        blocks.append(block[first[order]])
+        count += len(order)
+        if facade_ranges:
+            ranges.append((count, tint))
+        start = end
+    positions = blocks[0] if len(blocks) == 1 else np.concatenate(blocks)
+    return positions, remap[triangles], ranges
+
+
+def _vertex_normals(vertices: np.ndarray, merged_triangles: np.ndarray) -> np.ndarray:
+    total_vertices = len(vertices)
     normal_accum = np.zeros((total_vertices, 3), dtype=np.float64)
     if merged_triangles.size:
         triangle_vertices = vertices[merged_triangles]
@@ -381,20 +450,7 @@ def _build_tile_bundle(scene_root: Path, bundle: TileBundleRecord, bundle_path: 
     valid_normals = normal_lengths > 0
     normal_accum[valid_normals] /= normal_lengths[valid_normals, None]
 
-    normals = normal_accum.astype(np.float32)
-    total_faces = int(merged_triangles.shape[0])
-
-    bundle_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = bundle_path.with_name(f"{bundle_path.name}.{uuid4().hex}.tmp")
-    try:
-        with open(temp_path, "wb") as handle:
-            handle.write(_build_glb_blob(bundle, vertices, normals, merged_triangles))
-        temp_path.replace(bundle_path)
-        _write_bundle_source_manifest(bundle_path, source_manifest)
-    except Exception:
-        temp_path.unlink(missing_ok=True)
-        raise
-    return total_vertices, total_faces
+    return normal_accum.astype(np.float32)
 
 
 def _deduplicate_triangles(vertices: np.ndarray, triangles: np.ndarray) -> np.ndarray:
@@ -409,7 +465,10 @@ def _deduplicate_triangles(vertices: np.ndarray, triangles: np.ndarray) -> np.nd
     )
     canonical = np.take_along_axis(quantized, order[:, :, None], axis=1)
     keys = np.ascontiguousarray(canonical.reshape(canonical.shape[0], 9))
-    _, unique_indices = np.unique(keys, axis=0, return_index=True)
+    # These fixed-width integer rows need only equality, not lexicographic
+    # ordering. Compare each row as a single key, then restore source order.
+    rows = keys.view(np.dtype((np.void, keys.strides[0]))).ravel()
+    _, unique_indices = np.unique(rows, return_index=True)
     if len(unique_indices) == len(triangles):
         return triangles
     unique_indices.sort()
@@ -553,90 +612,61 @@ def _triangulate_face(indices: np.ndarray) -> list[tuple[int, int, int]]:
 def _build_glb_blob(
     bundle: TileBundleRecord,
     vertices: np.ndarray,
-    normals: np.ndarray,
+    normals: np.ndarray | None,
     triangles: np.ndarray,
+    facade_ranges: list[tuple[int, int]] | None = None,
 ) -> bytes:
     if len(vertices) < 1 or int(np.asarray(triangles).size) < 3:
         raise ValueError(f"Cannot build GLB bundle {bundle.bundle_id} without triangle geometry")
 
-    position_blob = np.asarray(vertices, dtype="<f4").reshape(-1).tobytes(order="C")
-    normal_blob = np.asarray(normals, dtype="<f4").reshape(-1).tobytes(order="C")
-    index_blob = np.asarray(triangles, dtype="<u4").reshape(-1).tobytes(order="C")
-
     bin_blob = bytearray()
-    position_offset = _append_aligned(bin_blob, position_blob)
-    normal_offset = _append_aligned(bin_blob, normal_blob)
-    index_offset = _append_aligned(bin_blob, index_blob)
+    views = []
+    accessors = []
 
-    min_corner = vertices.min(axis=0).tolist() if len(vertices) else [0.0, 0.0, 0.0]
-    max_corner = vertices.max(axis=0).tolist() if len(vertices) else [0.0, 0.0, 0.0]
-    index_count = int(triangles.size)
-    max_index = int(triangles.max()) if index_count else 0
+    def append(data, component_type, target, layout, **bounds):
+        payload = data.tobytes(order="C")
+        offset = _append_aligned(bin_blob, payload)
+        index = len(views)
+        views.append({
+            "buffer": 0, "byteOffset": offset, "byteLength": len(payload), "target": target,
+        })
+        accessors.append({
+            "bufferView": index, "componentType": component_type,
+            "count": len(data), "type": layout, **bounds,
+        })
+        return index
 
+    position = append(
+        np.asarray(vertices, dtype="<f4"), _GL_FLOAT, _GL_ARRAY_BUFFER, "VEC3",
+        min=vertices.min(axis=0).tolist(), max=vertices.max(axis=0).tolist(),
+    )
+    attributes = {"POSITION": position}
+    if normals is not None:
+        attributes["NORMAL"] = append(np.asarray(normals, dtype="<f4"), _GL_FLOAT, _GL_ARRAY_BUFFER, "VEC3")
+    max_index = int(triangles.max())
+    # glTF reserves the largest value of the index type for primitive restart.
+    short = normals is None and max_index < 65535
+    indices = append(
+        np.asarray(triangles, dtype="<u2" if short else "<u4").reshape(-1),
+        _GL_UNSIGNED_SHORT if short else _GL_UNSIGNED_INT, _GL_ELEMENT_ARRAY_BUFFER, "SCALAR",
+        min=[int(triangles.min())], max=[max_index],
+    )
     gltf = {
         "asset": {"version": "2.0", "generator": f"OpenAirTwin v{__version__}"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0, "name": bundle.bundle_id}],
-        "meshes": [
-            {
-                "name": bundle.bundle_id,
-                "primitives": [
-                    {
-                        "attributes": {"POSITION": 0, "NORMAL": 1},
-                        "indices": 2,
-                        "mode": 4,
-                    }
-                ],
-            }
-        ],
+        "meshes": [{
+            "name": bundle.bundle_id,
+            "primitives": [{"attributes": attributes, "indices": indices, "mode": 4}],
+        }],
         "buffers": [{"byteLength": len(bin_blob)}],
-        "bufferViews": [
-            {
-                "buffer": 0,
-                "byteOffset": position_offset,
-                "byteLength": len(position_blob),
-                "target": _GL_ARRAY_BUFFER,
-            },
-            {
-                "buffer": 0,
-                "byteOffset": normal_offset,
-                "byteLength": len(normal_blob),
-                "target": _GL_ARRAY_BUFFER,
-            },
-            {
-                "buffer": 0,
-                "byteOffset": index_offset,
-                "byteLength": len(index_blob),
-                "target": _GL_ELEMENT_ARRAY_BUFFER,
-            },
-        ],
-        "accessors": [
-            {
-                "bufferView": 0,
-                "componentType": _GL_FLOAT,
-                "count": int(len(vertices)),
-                "type": "VEC3",
-                "min": [float(value) for value in min_corner],
-                "max": [float(value) for value in max_corner],
-            },
-            {
-                "bufferView": 1,
-                "componentType": _GL_FLOAT,
-                "count": int(len(normals)),
-                "type": "VEC3",
-            },
-            {
-                "bufferView": 2,
-                "componentType": _GL_UNSIGNED_INT,
-                "count": index_count,
-                "type": "SCALAR",
-                "min": [0],
-                "max": [max_index],
-            },
-        ],
+        "bufferViews": views,
+        "accessors": accessors,
     }
 
+    if facade_ranges:
+        gltf["meshes"][0]["extras"] = {"oatFacadeRanges": facade_ranges}
     json_blob = json.dumps(gltf, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     json_padding = (4 - (len(json_blob) % 4)) % 4
     bin_padding = (4 - (len(bin_blob) % 4)) % 4

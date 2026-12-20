@@ -727,12 +727,23 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/scene/manifest":
             payload = self.app_state.manifest.to_api_dict()
+            context = resolve_under(self.scene_root, "cache/open3dhk/context.json")
+            if context and context.is_file():
+                payload["scene"]["hk_context"] = True
             # A stable library identity for browser settings, separate from the
             # short-lived token used to guard requests during a scene switch.
             payload["scene_key"] = getattr(self.app_state, "scene_key", "home")
             if hasattr(self.app_state, "scene_token"):
                 payload["scene_token"] = self.app_state.scene_token
             self.send_json(payload)
+            return
+
+        if path == "/api/scene/hk-context":
+            context = resolve_under(self.scene_root, "cache/open3dhk/context.json")
+            if not context or not context.is_file():
+                self.send_text("No Hong Kong context cache", code=404)
+                return
+            self.send_file(context, content_type="application/json")
             return
 
         if path == "/api/scene/coverage":

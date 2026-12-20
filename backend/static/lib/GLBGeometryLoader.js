@@ -154,6 +154,11 @@ export class GLBGeometryLoader {
 
   async #readStream(body, {byteMeta, startedAt, ttfbMs, onProgress}) {
     const reader = body.getReader();
+    // Our server reports the decoded size even for gzip. Fill the final GLB
+    // directly when possible; tolerate missing or inaccurate proxy headers.
+    const size = byteMeta.decodedTotalBytes;
+    let buffer = Number.isSafeInteger(size) && size > 0 && size <= 256 * 1024 * 1024
+      ? new Uint8Array(size) : null;
     const chunks = [];
     let decodedLoadedBytes = 0;
     let lastReportAt = 0;
@@ -165,7 +170,13 @@ export class GLBGeometryLoader {
         break;
       }
 
-      chunks.push(value);
+      if (buffer && decodedLoadedBytes + value.byteLength <= buffer.length) {
+        buffer.set(value, decodedLoadedBytes);
+      } else {
+        if (buffer) chunks.push(buffer.subarray(0, decodedLoadedBytes));
+        buffer = null;
+        chunks.push(value);
+      }
       decodedLoadedBytes += value.byteLength;
       if (now - lastReportAt > 120 || decodedLoadedBytes === byteMeta.decodedTotalBytes) {
         const downloadMs = now - startedAt;
@@ -196,7 +207,8 @@ export class GLBGeometryLoader {
       streamSupported: true,
     });
 
-    const buffer = new Uint8Array(decodedLoadedBytes);
+    if (buffer) return buffer.length === decodedLoadedBytes ? buffer.buffer : buffer.buffer.slice(0, decodedLoadedBytes);
+    buffer = new Uint8Array(decodedLoadedBytes);
     let offset = 0;
     for (const chunk of chunks) {
       buffer.set(chunk, offset);
@@ -213,12 +225,16 @@ export class GLBGeometryLoader {
     }
 
     const geometry = new THREE.BufferGeometry();
+    const ranges = document.meshes[0].extras?.oatFacadeRanges;
+    if (Array.isArray(ranges)) geometry.userData.oatFacadeRanges = ranges;
     const position = this.#readAccessor(document, primitive.attributes?.POSITION, binChunk);
-    const normal = this.#readAccessor(document, primitive.attributes?.NORMAL, binChunk);
     const index = this.#readAccessor(document, primitive.indices, binChunk);
 
     geometry.setAttribute("position", new THREE.BufferAttribute(position.array, position.itemSize));
-    geometry.setAttribute("normal", new THREE.BufferAttribute(normal.array, normal.itemSize));
+    if (primitive.attributes.NORMAL !== undefined) {
+      const normal = this.#readAccessor(document, primitive.attributes.NORMAL, binChunk);
+      geometry.setAttribute("normal", new THREE.BufferAttribute(normal.array, normal.itemSize));
+    }
     geometry.setIndex(new THREE.BufferAttribute(index.array, 1));
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
@@ -247,7 +263,8 @@ export class GLBGeometryLoader {
       const chunkLength = view.getUint32(offset, true);
       const chunkType = view.getUint32(offset + 4, true);
       offset += 8;
-      const chunk = arrayBuffer.slice(offset, offset + chunkLength);
+      if (offset + chunkLength > totalLength) throw new Error("Truncated GLB chunk");
+      const chunk = new Uint8Array(arrayBuffer, offset, chunkLength);
       offset += chunkLength;
 
       if (chunkType === JSON_CHUNK_TYPE) {
@@ -281,11 +298,17 @@ export class GLBGeometryLoader {
       throw new Error("Unsupported GLB accessor layout");
     }
 
-    const byteOffset = (bufferView.byteOffset || 0) + (accessor.byteOffset || 0);
+    const viewOffset = bufferView.byteOffset ?? 0;
+    const offset = accessor.byteOffset ?? 0;
     const elementCount = accessor.count * itemSize;
-    const typed = new ArrayType(binChunk, byteOffset, elementCount);
-    const copied = new ArrayType(typed.length);
-    copied.set(typed);
-    return {array: copied, itemSize, stride: componentSize * itemSize};
+    const stride = componentSize * itemSize;
+    if (![viewOffset, offset, bufferView.byteLength, accessor.count].every(n => Number.isSafeInteger(n) && n >= 0)
+      || (bufferView.byteStride ?? stride) !== stride
+      || offset + elementCount * componentSize > bufferView.byteLength
+      || viewOffset + bufferView.byteLength > binChunk.byteLength) {
+      throw new Error("Invalid GLB accessor range or stride");
+    }
+    const array = new ArrayType(binChunk.buffer, binChunk.byteOffset + viewOffset + offset, elementCount);
+    return {array, itemSize, stride};
   }
 }
