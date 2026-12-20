@@ -35,8 +35,17 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Changed
 
+- Hong Kong and GlobalBuildingAtlas scenes have three daylight presets
+  and an optional city background. The viewer marks the loaded area and
+  keeps background geometry out of picking and radio simulations.
 - The viewer uses flat face normals and distinct shading for LoD1 roofs
   and walls. **Auto** and **Quality** modes also show contact shadows.
+- Hong Kong scenes use smaller render bundles and distance-based detail.
+  The viewer can show terrain and buildings while the remaining layers
+  load, keeping the camera in place as the workbench opens.
+- Sionna RT batches compatible meshes during loading and can reuse the
+  previous tile selection. Set `OAT_RT_STANDBY_MESH_BYTES=0` to disable
+  standby caching on memory-constrained machines.
 - CI tests GBA geometry and cross-tile propagation on CPU, audits npm
   lockfiles directly and uses the tested tutorial build for Pages.
 - Workbench test and lint dependency updates address development advisories.
