@@ -161,6 +161,11 @@ export function createPerformancePanelController(context) {
       performance: {
         visible,
         mode: state.performance.mode,
+        hk: viewer.hkSettings ? {
+          ...viewer.hkSettings,
+          atlas: viewer.atlas,
+          hasContext: viewer.atlas || viewer.hkAppearance?.available,
+        } : null,
         lightweightMaterials: Boolean(state.performance.lightweightMaterials),
         basemapVisible: state.performance.basemapVisible,
         basemapStatus: viewer.getBasemapStatus?.() ?? "idle",

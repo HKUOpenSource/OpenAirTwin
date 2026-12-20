@@ -54,6 +54,22 @@ Review the official sources before use or redistribution:
 - [CSDI 3D Visualisation Map API Terms](https://portal.csdi.gov.hk/csdi-webpage/apidoc/3d-visualisation-map-api)
 - [Lands Department Open Data (Geospatial)](https://www.landsd.gov.hk/en/spatial-data/open-data.html)
 
+## Hong Kong display caches
+
+The local survey geometry comes from Open3Dhk / CSDI, © Lands Department,
+Government of the Hong Kong SAR. Preserve the official credits and check the
+terms above when using any derivative.
+
+The simplified 10 km backdrop uses [OpenFreeMap](https://openfreemap.org/),
+© [OpenMapTiles](https://openmaptiles.org/), data © [OpenStreetMap
+contributors](https://www.openstreetmap.org/copyright) under ODbL, together
+with [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) from Mapzen.
+Global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey.
+Global ETOPO1 terrain data from the National Oceanic and Atmospheric
+Administration. See [Terrain Tiles attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+The backdrop is a local approximation. Keep credits with screenshots and
+review the source licences before redistributing data or derived databases.
+
 ## Radar Drone Models
 
 The Radar Sensing asset pipeline records four normalized drone models. These

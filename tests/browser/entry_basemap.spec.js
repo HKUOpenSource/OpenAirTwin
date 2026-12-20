@@ -210,6 +210,62 @@ test("Positron renders below the selectable grid and follows zoom and resize", a
   expect(errors).toEqual([]);
 });
 
+test("Hong Kong preview keeps one camera fit through RT readiness", async ({ page }) => {
+  await page.route(styleUrl, (route) => route.fulfill({ json: fixtureStyle }));
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/rt/scene-selection", async (route) => {
+    await pending;
+    await route.fulfill({ json: { status: "ready", active_tile_ids: ["11_SW_7A"] } });
+  });
+  await openEntryMap(page);
+  const point = await page.evaluate(async () => {
+    const { entryMap, state, viewerRef } =
+      await import("/js/app_state.js?v=20260723-radar-shared-groups");
+    const { Viewer } = await import("/js/viewer.js");
+    const THREE = await import("/lib/three.module.js");
+    const tile = "11_SW_7A";
+    state.manifest.bundles = ["BUILDING", "WATERBODY"].map((category) => ({
+      tile, category, bundle_id: category, mesh_count: 1,
+    }));
+    window.fits = [];
+    viewerRef.modulePromise = Promise.resolve({
+      Viewer: class extends Viewer {
+        constructor(...args) {
+          super(...args);
+          this.loader.loadAsync = async (url) => url.endsWith("BUILDING")
+            ? new THREE.BoxGeometry(20, 20, 80)
+            : new THREE.PlaneGeometry(1000, 10).translate(800, 0, 0);
+        }
+        focusOnTiles(...args) {
+          const result = super.focusOnTiles(...args);
+          window.fits.push(this.controls.target.x);
+          return result;
+        }
+      },
+    });
+    const map = entryMap.map;
+    const center = entryMap.tilesById.get(tile).layer.getBounds().getCenter();
+    map.setView(center, 14, { animate: false });
+    const p = map.latLngToContainerPoint(center);
+    const bounds = map.getContainer().getBoundingClientRect();
+    return { x: bounds.x + p.x, y: bounds.y + p.y };
+  });
+  await page.mouse.click(point.x, point.y);
+  await page.getByRole("button", { name: "Load Selected Tiles" }).click();
+  const overlay = page.locator("#loadingScreen");
+  try {
+    await expect(overlay).toContainText("Preparing ray tracing");
+    await expect(page.locator("#entryScreen")).toBeHidden();
+    await expect(page.getByTestId("top-workspace-bar")).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(overlay).toBeHidden();
+  await expect(page.getByTestId("top-workspace-bar")).toBeVisible();
+  expect(await page.evaluate(() => window.fits)).toEqual([0]);
+});
+
 test("an unavailable style uses the local map and releases the vector canvas", async ({
   page,
 }) => {

@@ -61,7 +61,7 @@ export function createSceneRenderStateController(context) {
       viewerRef.modulePromise = import("/js/viewer.js?v=20260722-radar-screen-labels");
     }
     const {Viewer} = await viewerRef.modulePromise;
-    const realViewer = new Viewer(hosts.require("view"), state.manifest?.scene);
+    const realViewer = new Viewer(hosts.require("view"), state.manifest?.scene, state.manifest?.tiles);
     realViewer.__ready = true;
     viewerRef.current = realViewer;
     applyPerformanceSettingsToViewer();
@@ -117,7 +117,6 @@ export function createSceneRenderStateController(context) {
     setProgress,
     showOverlay,
     solver,
-    syncControlSidebarUi,
     syncPerformanceUi,
     syncTileListUi,
     syncViewerMarkers,

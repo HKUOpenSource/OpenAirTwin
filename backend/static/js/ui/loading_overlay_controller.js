@@ -43,6 +43,7 @@ export function createLoadingOverlayController({
     message = "Loading...",
     percent = 0,
     indeterminate = false,
+    scenePreview = false,
     cancelLabel = "",
     onCancel = null,
     owner = null,
@@ -57,6 +58,7 @@ export function createLoadingOverlayController({
     clearOverlayCancel();
     state.loading.title = String(title || "Working");
     state.loading.visible = true;
+    state.loading.scenePreview = scenePreview;
     if (onCancel) {
       state.loading.cancellable = true;
       state.loading.cancelLabel = cancelLabel || "Cancel";
@@ -74,6 +76,7 @@ export function createLoadingOverlayController({
     overlayOwner = null;
     clearOverlayCancel();
     state.loading.visible = false;
+    state.loading.scenePreview = false;
     state.loading.title = "Loading Scene";
     state.loading.message = "Initializing...";
     state.loading.percent = 0;

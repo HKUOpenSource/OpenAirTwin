@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import copy
 import hashlib
+from itertools import groupby
+import os
 from pathlib import Path, PurePosixPath
 import xml.etree.ElementTree as ET
 from uuid import uuid4
@@ -14,6 +16,7 @@ from backend.scene.scene_catalog import load_scene_metadata
 COMMON_SCENE_RELATIVE_PATH = Path("common") / "scene_common.xml"
 TILE_SCENE_RELATIVE_DIR = Path("tiles")
 DEFAULT_SCENE_VERSION = "3.0.0"
+MERGE_BATCH_SIZE = 32
 DEFAULT_MATERIAL_TYPES = {
     "itu_concrete": "concrete",
     "itu_medium_dry_ground": "medium_dry_ground",
@@ -40,6 +43,36 @@ class TileSceneXmlSource:
     @property
     def available_tile_ids(self) -> frozenset[str]:
         return frozenset(self.shape_by_tile)
+
+
+def _plain_ply_material(shape: ET.Element) -> str | None:
+    if shape.get("type") != "ply" or set(shape.attrib) != {"type", "id"} or len(shape) != 3:
+        return None
+    filename, normals, material = shape
+    if (
+        filename.tag != "string" or filename.get("name") != "filename"
+        or normals.tag != "boolean" or normals.attrib != {"name": "face_normals", "value": "true"}
+        or material.tag != "ref" or material.get("name") != "bsdf"
+    ):
+        return None
+    return material.get("id")
+
+
+def _append_shapes(root: ET.Element, shapes: list[ET.Element]) -> None:
+    # Sionna wraps the selection in a Mitsuba merge. Merging thousands of
+    # meshes one by one repeatedly copies the growing vertex/index buffers.
+    # Keep XML order and the outer merge, batching only simple, like inputs.
+    for material, run in groupby(shapes, key=_plain_ply_material):
+        group = list(run)
+        if not material or len(group) < 2 * MERGE_BATCH_SIZE:
+            root.extend(group)
+            continue
+        for start in range(0, len(group), MERGE_BATCH_SIZE):
+            batch = group[start:start + MERGE_BATCH_SIZE]
+            if len(batch) == 1:
+                root.extend(batch)
+            else:
+                ET.SubElement(root, "shape", type="merge").extend(batch)
 
 
 class TileSceneXmlBuilder:
@@ -75,6 +108,25 @@ class TileSceneXmlBuilder:
     def shape_count_for_tiles(self, tile_ids: tuple[str, ...] | list[str]) -> int:
         return len(self._selection(tile_ids))
 
+    def mesh_signature(self, tile_ids: tuple[str, ...], max_bytes: int) -> tuple | None:
+        """The builder owns the XML snapshot. Check mutable PLY files separately."""
+        if max_bytes <= 0:
+            return None
+        stamps = []
+        for shape in self._selection(tile_ids):
+            if not _plain_ply_material(shape):
+                return None
+            path = shape[0].get("value", "").strip().replace("\\", "/")
+            try:
+                stat = os.stat(os.path.join(self.scene_root, path))
+            except OSError:
+                return None
+            max_bytes -= stat.st_size
+            if max_bytes < 0:
+                return None
+            stamps.append((stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+        return tuple(stamps)
+
     def write_selection(self, tile_ids: tuple[str, ...] | list[str]) -> TileSceneXmlResult:
         normalized_tile_ids = self.normalize_tile_ids(list(tile_ids))
         if not normalized_tile_ids:
@@ -89,7 +141,7 @@ class TileSceneXmlBuilder:
             root.append(copy.deepcopy(child))
         for shape in selected_shapes:
             self._rewrite_shape_filename(shape)
-            root.append(shape)
+        _append_shapes(root, selected_shapes)
 
         key = hashlib.sha1(ET.tostring(root, encoding="utf-8")).hexdigest()[:16]
         output_path = self.output_root / f"selection_{key}.xml"

@@ -326,6 +326,62 @@ export function TopWorkspaceBar({
                       });
                     }}
                   />
+                  {shell.performance.hk && (
+                    <>
+                      <span className="oat-perf-section-title">
+                        {shell.performance.hk.atlas
+                          ? "Sunlight · solar time"
+                          : "June sunlight · HKT"}
+                      </span>
+                      <SegmentedControl
+                        label={
+                          shell.performance.hk.atlas
+                            ? "Local sunlight"
+                            : "Hong Kong sunlight"
+                        }
+                        size="sm"
+                        layout="fill"
+                        value={shell.performance.hk.sun}
+                        onChange={(sun) => {
+                          void dispatch({
+                            name: "performance.hongKong.set",
+                            payload: { sun },
+                          });
+                        }}
+                      >
+                        <SegmentedControlItem
+                          value="morning"
+                          label={shell.performance.hk.atlas ? "09:00" : "08:30"}
+                        />
+                        <SegmentedControlItem
+                          value="noon"
+                          label={shell.performance.hk.atlas ? "12:00" : "12:30"}
+                        />
+                        <SegmentedControlItem
+                          value="afternoon"
+                          label={shell.performance.hk.atlas ? "15:00" : "16:15"}
+                        />
+                      </SegmentedControl>
+                      <Switch
+                        label={
+                          shell.performance.hk.hasContext
+                            ? "Sky and city background"
+                            : "Sky"
+                        }
+                        size="sm"
+                        labelPosition="start"
+                        labelSpacing="spread"
+                        width="100%"
+                        value={shell.performance.hk.context}
+                        onChange={(context) => {
+                          void dispatch({
+                            name: "performance.hongKong.set",
+                            payload: { context },
+                          });
+                        }}
+                      />
+                    </>
+                  )}
                   <MetricGrid
                     items={[
                       { id: "fps", label: "FPS", value: shell.performance.fps },

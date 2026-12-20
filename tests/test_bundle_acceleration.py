@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import json
 from http.server import ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -57,6 +58,80 @@ class BundleAccelerationTests(unittest.TestCase):
         vertex_blob = b"".join(struct.pack("<fff", *vertex) for vertex in vertices)
         face_blob = b"".join(struct.pack("<Biii", 3, *face) for face in faces)
         path.write_bytes(header + vertex_blob + face_blob)
+
+    @staticmethod
+    def _render_corners(blob):
+        length = struct.unpack_from("<I", blob, 12)[0]
+        document = json.loads(blob[20:20 + length])
+        primitive = document["meshes"][0]["primitives"][0]
+
+        def values(accessor_id):
+            accessor = document["accessors"][accessor_id]
+            view = document["bufferViews"][accessor["bufferView"]]
+            dtype = {5123: "<u2", 5125: "<u4", 5126: "<f4"}[accessor["componentType"]]
+            return np.frombuffer(blob, dtype, view["byteLength"] // np.dtype(dtype).itemsize,
+                                 28 + length + view["byteOffset"])
+
+        return values(primitive["attributes"]["POSITION"]).reshape(-1, 3)[values(primitive["indices"])]
+
+    def test_hong_kong_facade_ranges_are_render_metadata_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "meshes").mkdir()
+            meshes = []
+            for i in range(2):
+                path = root / "meshes" / f"tower__part_{i:03}.ply"
+                self._write_binary_ply(path, (0, 1, 2))
+                meshes.append(SimpleNamespace(
+                    tile="11_SW_7A", category="BUILDING", bsdf_id="itu_concrete",
+                    relative_path=path.relative_to(root).as_posix(),
+                ))
+            [bundle] = build_tile_bundle_records(meshes, root)
+            result = ensure_tile_bundle(root, bundle)
+            blob = result.bundle_path.read_bytes()
+            size = struct.unpack_from("<I", blob, 12)[0]
+            document = json.loads(blob[20:20 + size])
+            mesh = document["meshes"][0]
+            self.assertNotIn("images", document)
+            self.assertNotIn("textures", document)
+            self.assertNotIn("TEXCOORD_0", mesh["primitives"][0]["attributes"])
+            first, second = mesh["extras"]["oatFacadeRanges"]
+            self.assertEqual([first[0], second[0]], [3, 6])
+            self.assertEqual(first[1], second[1])
+            self.assertEqual(result.face_count, 1)
+            for mesh in meshes:
+                mesh.tile = "other"
+            [plain] = build_tile_bundle_records(meshes, root)
+            other = ensure_tile_bundle(root, plain).bundle_path.read_bytes()
+            offset = struct.unpack_from("<I", other, 12)[0]
+            self.assertNotIn("extras", json.loads(other[20:20 + offset])["meshes"][0])
+            np.testing.assert_array_equal(self._render_corners(blob), self._render_corners(other))
+
+    def test_compact_hong_kong_mesh_keeps_creases_and_smooth_mesh_normals(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "meshes").mkdir()
+            path = root / "meshes" / "block.ply"
+            shape = SimpleNamespace(tile="11_SW_7A", category="BUILDING",
+                                    bsdf_id="itu_concrete", relative_path="meshes/block.ply")
+            [bundle] = build_tile_bundle_records([shape], root)
+            a, b, c, d = (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)
+            for smooth in (False, True):
+                self._write_binary_ply(
+                    path, [(0, 1, 2), (0, 3, 1)] if smooth else [(0, 1, 2), (3, 4, 5)],
+                    [a, b, c, d] if smooth else [a, b, c, a, d, b],
+                )
+                result = ensure_tile_bundle(root, bundle)
+                self.assertEqual(result.vertex_count, 4)
+                blob = result.bundle_path.read_bytes()
+                length = struct.unpack_from("<I", blob, 12)[0]
+                gltf = json.loads(blob[20:20 + length])
+                mesh = gltf["meshes"][0]
+                self.assertEqual(mesh["extras"]["oatFacadeRanges"][0][0], 4)
+                self.assertEqual("NORMAL" in mesh["primitives"][0]["attributes"], smooth)
+                self.assertEqual(gltf["accessors"][-1]["componentType"], 5125 if smooth else 5123)
+                np.testing.assert_array_equal(self._render_corners(blob), [a, b, c, a, d, b])
+                self.assertFalse(ensure_tile_bundle(root, bundle).built)
 
     def test_bundle_record_sanitizes_path_components(self) -> None:
         mesh = SimpleNamespace(

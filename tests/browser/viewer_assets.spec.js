@@ -594,3 +594,200 @@ test("Atlas shadows follow building visibility without changing the indexed mode
     fast: true, rebuilt: true, removed: true, glError: 0,
   });
 });
+
+test("Hong Kong lighting respects elevation, layer visibility and original geometry", async ({ page }) => {
+  await openModulePage(page);
+  const errors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  const result = await page.evaluate(async () => {
+    const THREE = await import("/lib/three.module.js");
+    const { Viewer } = await import("/js/viewer.js");
+    const viewer = new Viewer(document.createElement("canvas"), {}, [{ id: "11_SW_7A" }]);
+    const { renderer } = viewer;
+    renderer.debug.checkShaderErrors = true;
+    const camera = new THREE.OrthographicCamera(-16, 16, 16, -16, 1, 100);
+    camera.position.z = 170;
+    const ground = new THREE.PlaneGeometry(32, 32).translate(0, 0, 100);
+    ground.deleteAttribute("normal"); // compact flat mesh alongside a legacy GLB
+    const box = new THREE.BoxGeometry(8, 8, 12).translate(0, 0, 106);
+    box.userData.oatFacadeRanges = [[12, 12], [24, 190]];
+    const { index, attributes: { position, normal } } = box;
+    const bundles = ["TERRAIN_TB", "BUILDING"].map((category) => ({
+      category, bundle_id: category, tile: "11_SW_7A", mesh_count: 1,
+    }));
+    viewer.loader.loadAsync = async (url) => url.endsWith("BUILDING") ? box : ground;
+    const previews = [];
+    await viewer.syncBundles(bundles, (event) => {
+      if (event.previewReady) previews.push([viewer.modelEntries.size, viewer.contacts.targets.length]);
+    });
+    const target = new THREE.WebGLRenderTarget(128, 128);
+    function sample() {
+      renderer.setRenderTarget(target);
+      renderer.render(viewer.scene, camera);
+      const read = (x, y) => {
+        const pixel = new Uint8Array(4);
+        renderer.readRenderTargetPixels(target, x, y, 1, 1, pixel);
+        return pixel[0];
+      };
+      const values = [read(64, 64), read(92, 48), read(13, 64), read(46, 64)];
+      renderer.setRenderTarget(null);
+      return values;
+    }
+    const modes = [];
+    for (const lightweight of [true, false]) {
+      viewer.setLightweightMaterials(lightweight);
+      const [roof, shadow, clear, contact] = sample();
+      viewer.setCategoryVisible("BUILDING", false);
+      const hidden = sample()[1];
+      viewer.setCategoryVisible("BUILDING", true);
+      const flat = viewer.modelEntries.get("TERRAIN_TB").object.material.flatShading;
+      modes.push({ roof, shadow, clear, contact, hidden, flat });
+    }
+    const tones = box.getAttribute("oatTone").array;
+    const original = box.index === index && box.attributes.normal === normal
+      && box.attributes.position === position;
+    viewer.setPerformanceMode("fast");
+    const fast = sample();
+    const released = viewer.contacts.targets.length === 0;
+    viewer.setPerformanceMode("quality");
+    const quality = sample();
+    const error = renderer.getContext().getError();
+    target.dispose();
+    viewer.clearModels();
+    viewer.dispose();
+    return { modes, original, tones: [tones[11], tones[12]], fast, quality, released, error, previews };
+  });
+  expect(errors).toEqual([]);
+  expect(result).toMatchObject({ original: true, tones: [12, 190], released: true, error: 0 });
+  expect(result.previews).toEqual([[2, 2]]);
+  for (const { roof, shadow, clear, contact, hidden, flat } of result.modes) {
+    expect(flat).toBe(true);
+    expect(roof).toBeGreaterThan(0);
+    expect(clear).toBeGreaterThan(shadow + 5);
+    expect(clear).toBeGreaterThan(contact + 2);
+    expect(hidden).toBeCloseTo(clear, 0);
+  }
+  expect(result.fast[1]).toBe(result.fast[2]);
+  expect(result.quality[1]).toBeLessThan(result.quality[2]);
+});
+
+test("Hong Kong daylight and background controls preserve clay materials and survey positions", async ({ page }) => {
+  await openModulePage(page);
+  const errors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  const state = await page.evaluate(async () => {
+    const THREE = await import("/lib/three.module.js");
+    const { Viewer } = await import("/js/viewer.js");
+    const tile = "11_SW_7C";
+    const viewer = new Viewer(document.createElement("canvas"), {}, [{ id: tile }]);
+    viewer.renderer.debug.checkShaderErrors = true;
+    const geometry = new THREE.BoxGeometry(40, 40, 80);
+    let disposed = false;
+    geometry.addEventListener("dispose", () => { disposed = true; });
+    viewer.loader.loadAsync = async () => geometry;
+    await viewer.syncBundles([{ category: "BUILDING", bundle_id: "tower", tile, mesh_count: 1 }]);
+    const mesh = viewer.modelEntries.get("tower").object;
+    const before = mesh.geometry.attributes.position;
+    const clay = mesh.material.map === null;
+    const states = [];
+    for (const sun of ["morning", "noon", "afternoon"]) {
+      const enable = sun !== "noon";
+      viewer.setHongKongAppearance({ sun, context: enable });
+      viewer.setLightweightMaterials(enable);
+      viewer.renderer.render(viewer.scene, viewer.camera);
+      states.push([
+        Math.sign(viewer.contacts.uniforms.hkSlope.value.x),
+        mesh.material.map === null,
+        viewer.hkAppearance.group.visible,
+        mesh.geometry.attributes.position === before,
+      ]);
+    }
+    const independent = viewer.hkAppearance.group.parent === viewer.scene;
+    viewer.clearModels();
+    const hidden = !viewer.hkAppearance.group.visible;
+    viewer.dispose();
+    return { states, clay, independent, hidden, disposed };
+  });
+  expect(errors).toEqual([]);
+  expect(state).toEqual({
+    states: [[1, true, true, true], [-1, true, false, true], [-1, true, true, true]],
+    clay: true, independent: true, hidden: true, disposed: true,
+  });
+});
+
+test("Hong Kong credits collapse and stay accessible when the background changes", async ({ page }) => {
+  await openModulePage(page);
+  await page.clock.install();
+  await page.mouse.move(600, 400);
+  await page.evaluate(async () => {
+    const { Viewer } = await import("/js/viewer.js");
+    const viewer = new Viewer(document.createElement("canvas"), {}, [{ id: "11_SW_7C" }]);
+    window.creditViewer = viewer;
+    viewer.basemap.setHongKongCredits(true, true);
+    viewer.setBasemapAttributionVisible(true);
+  });
+  const info = page.getByLabel("Data sources");
+  const survey = page.getByRole("link", { name: "Open3Dhk" });
+  const background = page.getByRole("link", { name: "OpenStreetMap" });
+  await expect(background).toBeVisible();
+  await page.clock.fastForward(5100);
+  await expect(survey).toBeHidden();
+  await info.click();
+  await expect(background).toBeVisible();
+  await page.evaluate(() => window.creditViewer.basemap.setHongKongCredits(true, false));
+  await expect(background).toBeHidden();
+  await expect(survey).toBeVisible();
+  await info.press("Escape");
+  await expect(survey).toBeHidden();
+  await expect(info).toBeFocused();
+  await page.evaluate(() => window.creditViewer.dispose());
+  await expect(info).toHaveCount(0);
+});
+
+test("Hong Kong background outlines only the exterior of loaded tiles", async ({ page }) => {
+  await openModulePage(page);
+  const surface = await page.evaluate(() =>
+    document.createElement("canvas").toDataURL("image/jpeg").split(",")[1],
+  );
+  await page.route("**/api/scene/hk-context", (route) => route.fulfill({
+    json: {
+      surface, grid: 1, radius: 64, heights: [0, 0, 0, 0], buildings: [],
+      bounds: { west: [-32, -16, 0, 16], east: [0, -16, 32, 16] },
+    },
+  }));
+  const result = await page.evaluate(async () => {
+    const THREE = await import("/lib/three.module.js");
+    const { Viewer } = await import("/js/viewer.js");
+    const viewer = new Viewer(document.createElement("canvas"), { provider: "open3dhk", hk_context: true }, []);
+    const { renderer, hkAppearance } = viewer;
+    const camera = new THREE.OrthographicCamera(-64, 64, 64, -64, 1, 200);
+    camera.position.z = 100;
+    renderer.setPixelRatio(1);
+    renderer.setSize(128, 128);
+    const gl = renderer.getContext();
+    const row = new Uint8Array(128 * 4);
+    const render = (tiles, enabled = true) => {
+      hkAppearance.update(tiles, enabled, "afternoon");
+      renderer.render(hkAppearance.group, camera);
+      gl.readPixels(0, 64, 128, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+      // One pixel per metre. Probe just outside each possible perimeter.
+      return [31, 64, 96].map((x) => row[x * 4 + 1] - row[x * 4] > 80);
+    };
+    hkAppearance.update(["west"], true, "afternoon");
+    await hkAppearance.pending;
+    const single = render(["west"]);
+    const joined = render(["west", "east"]);
+    const hidden = render(["west", "east"], false);
+    viewer.dispose();
+    return { single, joined, hidden };
+  });
+  expect(result).toEqual({
+    single: [true, true, false],
+    joined: [true, false, true],
+    hidden: [false, false, false],
+  });
+});

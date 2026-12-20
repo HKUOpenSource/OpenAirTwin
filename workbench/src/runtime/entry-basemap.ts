@@ -34,6 +34,7 @@ interface BasemapSnapshotOptions {
   style: string;
   bounds: BasemapSnapshotBounds;
   maxSize?: number;
+  inspectMap?: (map: MapLibreMap) => void;
   appearance?: "entry" | "ground" | "original";
 }
 
@@ -92,6 +93,7 @@ export async function renderBasemapSnapshot({
   style,
   bounds,
   maxSize = 1536,
+  inspectMap,
   appearance = "entry",
 }: BasemapSnapshotOptions): Promise<HTMLCanvasElement> {
   const context = document.createElement("canvas").getContext("webgl2");
@@ -190,6 +192,7 @@ export async function renderBasemapSnapshot({
       output.height,
     );
     outputContext.filter = "none";
+    inspectMap?.(activeMap);
     return output;
   } finally {
     map?.remove();

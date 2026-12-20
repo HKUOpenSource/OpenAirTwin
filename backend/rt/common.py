@@ -270,11 +270,15 @@ def build_scene(scene_xml: Path, frequency_hz: float):
     from sionna.rt import load_scene
 
     scene = load_scene(str(scene_xml))
+    reset_scene_defaults(scene, frequency_hz)
+    return scene
+
+
+def reset_scene_defaults(scene, frequency_hz: float) -> None:
     scene.frequency = float(frequency_hz)
     default_array = antenna_array_default_config()
     scene.tx_array = create_planar_array(default_array)
     scene.rx_array = create_planar_array(default_array)
-    return scene
 
 
 def parse_link_payload(payload: dict) -> dict:

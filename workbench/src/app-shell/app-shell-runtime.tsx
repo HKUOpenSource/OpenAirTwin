@@ -65,6 +65,7 @@ const SHELL_AND_CONTROL_COMMANDS = new Set([
   "performance.category.toggle",
   "performance.lightMaterials.toggle",
   "performance.mode.select",
+  "performance.hongKong.set",
   "performance.tick",
   "results.dock.toggle",
   "viewer.precision.escape",

@@ -8,7 +8,10 @@ import {colorForColormap} from "/js/colormaps.js";
 import {AssetManager} from "/js/viewer/asset_manager.js";
 import {SceneLayerManager} from "/js/viewer/layer_manager.js";
 import {ViewerBasemap} from "/js/viewer/basemap.js";
-import {GroundContacts, isAtlasScene, styleAtlasBuilding} from "/js/viewer/lod1.js";
+import {GroundContacts, atlasSun, isAtlasScene} from "/js/viewer/lod1.js";
+import {HongKongContext} from "/js/viewer/open3dhk_context.js";
+import {DAYLIGHT, addFacadeTints, HongKongShading, isHongKongScene, lightHongKong} from "/js/viewer/open3dhk.js";
+import {HongKongLod} from "/js/viewer/open3dhk_lod.js";
 import {PrimitiveRenderer} from "/js/viewer/primitives.js";
 
 const DEFAULT_VIEW = {
@@ -25,6 +28,11 @@ const VIEW_GROUND_Z = 0;
 const VIEW_CAMERA_MIN_CLEARANCE_M = 2.0;
 const VIEW_TARGET_MIN_Z = 0;
 const BUNDLE_LOAD_CONCURRENCY = 2;
+function loadPriority(bundle) {
+  if (bundle.category === "TERRAIN_TB" || bundle.category === "BUILDING") return 0;
+  if (bundle.category === "VEGETATION_TB" || bundle.category === "GENERIC") return 2;
+  return 1;
+}
 const DEFAULT_PERFORMANCE_MODE = "auto";
 const PERFORMANCE_MODES = new Set(["auto", "quality", "fast"]);
 const AUTO_INTERACTION_PIXEL_RATIO = 1.0;
@@ -253,9 +261,11 @@ function bundleUrl(bundle) {
 }
 
 export class Viewer {
-  constructor(canvas, sceneMetadata) {
+  constructor(canvas, sceneMetadata, tiles) {
     this.atlas = isAtlasScene(sceneMetadata);
-    this.contacts = this.atlas ? new GroundContacts() : null;
+    this.hongKong = isHongKongScene(sceneMetadata, tiles);
+    this.cityLod = this.hongKong ? new HongKongLod() : null;
+    this.contacts = this.atlas ? new GroundContacts() : this.hongKong ? new HongKongShading() : null;
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -266,7 +276,7 @@ export class Viewer {
     this.performanceMode = DEFAULT_PERFORMANCE_MODE;
     this.lightweightMaterials = true;
     this.hiddenCategories = new Set();
-    this.lastInteractionAt = 0;
+    this.lastInteractionAt = -Infinity;
     this.currentPixelRatio = this.#targetPixelRatio();
     this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -292,7 +302,9 @@ export class Viewer {
       this.stopTxOrbit();
       this.#markInteraction();
     });
-    this.controls.addEventListener("change", () => this.#markInteraction());
+    this.controls.addEventListener("change", () => {
+      if (!this.framingSelection) this.#markInteraction();
+    });
     this.controls.addEventListener("end", () => this.#markInteraction());
 
     this.loader = new GLBGeometryLoader();
@@ -343,6 +355,7 @@ export class Viewer {
     };
 
     this.raycaster = new THREE.Raycaster();
+    if (this.cityLod) this.raycaster.layers.enable(1);
     this.mouse = new THREE.Vector2();
     this.freeLook = {
       active: false,
@@ -391,15 +404,12 @@ export class Viewer {
     fillLight.position.set(230, 150, 160);
     const rimLight = new THREE.DirectionalLight(0xdbe5f7, 0.42);
     rimLight.position.set(180, 260, 240);
-    if (this.atlas) {
-      // A neutral sky keeps the shaded sides legible without warming the ground.
-      hemisphere.color.set(0xf4f7ff);
-      hemisphere.groundColor.set(0xc6cbd2);
-      hemisphere.intensity = 0.78;
-      keyLight.position.set(-260, 150, 360);
-      keyLight.color.set(0xfff9f0);
-      keyLight.intensity = 1.85;
-      rimLight.intensity = 0.23;
+    if (this.atlas || this.hongKong) {
+      this.hkLights = [hemisphere, keyLight, fillLight, rimLight];
+      this.hkSettings = {sun: "afternoon", context: true};
+      if (this.hongKong) this.hkAppearance = new HongKongContext(this.scene, sceneMetadata?.hk_context);
+      this.latitude = sceneMetadata?.origin_wgs84?.[1];
+      this.#updateDaylight();
     }
     this.scene.add(ambient, hemisphere, keyLight, fillLight, rimLight);
 
@@ -479,10 +489,41 @@ export class Viewer {
       return;
     }
     this.lightweightMaterials = next;
+    this.#refreshMaterials();
+  }
+
+  #refreshMaterials() {
     for (const entry of this.modelEntries.values()) {
       this.#replaceBundleMaterial(entry);
     }
     this.meshMaterials = [...this.modelEntries.values()].map((entry) => entry.object.material);
+  }
+
+  #updateDaylight() {
+    const {sun} = this.hkSettings;
+    lightHongKong(...this.hkLights, sun);
+    const direction = this.hkLights[1].position;
+    if (this.atlas) direction.copy(atlasSun(this.latitude, sun));
+    this.contacts.setSun(direction);
+  }
+
+  setHongKongAppearance({sun, context}) {
+    if (!this.hkSettings) return;
+    if (Object.hasOwn(DAYLIGHT, sun) && sun !== this.hkSettings.sun) {
+      this.hkSettings.sun = sun;
+      this.#updateDaylight();
+      this.#updateContacts();
+    }
+    if (typeof context === "boolean") this.hkSettings.context = context;
+    this.#updateHongKongContext();
+  }
+
+  #updateHongKongContext() {
+    if (this.atlas) this.basemap.setCityAppearance(this.hkSettings.context, this.hkLights[1].position);
+    if (!this.hkAppearance) return;
+    const {context, sun} = this.hkSettings;
+    this.hkAppearance.update(this.loadedTileIds, context, sun);
+    this.basemap?.setHongKongCredits(this.loadedTileIds.size > 0, context && this.hkAppearance.available);
   }
 
   setCategoryVisible(category, visible) {
@@ -654,6 +695,7 @@ export class Viewer {
         console.error("Viewer frame subscriber disabled after an error", error);
       }
     }
+    this.cityLod?.update(this.camera, this.canvas.clientHeight, this.performanceMode);
     this.renderer.render(this.scene, this.camera);
     this.#updatePerformanceStats(time, deltaSeconds);
   }
@@ -728,6 +770,14 @@ export class Viewer {
           + boundsSphere.radius * CAMERA_FAR_SCENE_PADDING
           + CAMERA_FAR_EXTRA_MARGIN,
       );
+    }
+    if (this.hkAppearance?.group.visible) nextFar = Math.max(nextFar, 10500);
+    if (this.basemap?.city?.group.visible) {
+      const frame = this.basemap.selection.frame;
+      if (frame) {
+        const {x, y, z} = this.camera.position;
+        nextFar = Math.max(nextFar, Math.hypot(x - frame.x, y - frame.y, z) + frame.radius * Math.SQRT2);
+      }
     }
     const nextNear = Math.min(targetNear, Math.max(CAMERA_NEAR_MIN, nextFar / 100));
 
@@ -1104,10 +1154,11 @@ export class Viewer {
     };
   }
 
-  focusOnTiles(tileIds = [...this.loadedTileIds], {padding = 1.35, minDistance = 120, coverageTiles = []} = {}) {
+  focusOnTiles(tileIds = [...this.loadedTileIds], {padding = this.hongKong ? 2.1 : 1.35, minDistance = 120, coverageTiles = []} = {}) {
     this.stopTxOrbit();
     const ids = new Set(tileIds);
     const box = new THREE.Box3();
+    const primary = new THREE.Box3();
     let hasGeometry = false;
 
     for (const entry of this.modelEntries.values()) {
@@ -1115,9 +1166,13 @@ export class Viewer {
         continue;
       }
       entry.object.updateWorldMatrix(true, false);
-      box.expandByObject(entry.object);
+      // Hong Kong watercourses and roads can extend far beyond the selected
+      // tiles. Use the same building/terrain envelope even on a cached load.
+      const frame = this.hongKong && loadPriority(entry.bundle) === 0 ? primary : box;
+      frame.expandByObject(entry.object);
       hasGeometry = true;
     }
+    if (!primary.isEmpty()) box.copy(primary);
 
     // A complete building can extend well beyond the requested area.
     // Frame the selected ground even when the decorative map is switched off.
@@ -1159,7 +1214,14 @@ export class Viewer {
     this.#cancelFreeLook();
     this.canvas.style.cursor = "";
     this.controls.enabled = true;
-    this.controls.update();
+    // A programmatic fit is not an orbit gesture. Keep the render target
+    // at the same resolution through the handoff on high-DPI displays.
+    this.framingSelection = true;
+    try {
+      this.controls.update();
+    } finally {
+      this.framingSelection = false;
+    }
     this.#clampViewAboveGround();
     return true;
   }
@@ -1221,6 +1283,11 @@ export class Viewer {
     const desiredBundleIds = new Set(bundles.map((bundle) => bundle.bundle_id));
     this.tileExpectedBundleCounts = this.#bundleCountsByTile(bundles);
     this.#refreshLoadedTileIds();
+    // Decode and upload the backdrop in parallel with the survey bundles.
+    // These provisional cuts are visual only. Selection still uses loadedTileIds.
+    if (this.hkAppearance) {
+      this.hkAppearance.update(this.tileExpectedBundleCounts.keys(), this.hkSettings.context, this.hkSettings.sun);
+    }
     const toRemove = [];
     for (const bundleId of this.modelEntries.keys()) {
       if (!desiredBundleIds.has(bundleId)) {
@@ -1229,6 +1296,9 @@ export class Viewer {
     }
 
     const toAdd = bundles.filter((bundle) => !this.modelEntries.has(bundle.bundle_id));
+    if (this.hongKong) toAdd.sort((a, b) => loadPriority(a) - loadPriority(b));
+    let pendingPreview = this.hongKong ? toAdd.filter((bundle) => loadPriority(bundle) === 0).length : 0;
+    const lightPreview = pendingPreview > 0;
     const total = toRemove.length + toAdd.length;
     const progressByBundle = new Map();
     const activeBundleStates = new Map();
@@ -1404,7 +1474,13 @@ export class Viewer {
           loadedBytes: progressByBundle.get(bundle.bundle_id) || 0,
           totalBytes: bundleTransferSizeById.get(bundle.bundle_id),
         });
-        report({phase: "loading", activeBundle: readyBundle, force: true});
+        const primary = pendingPreview > 0 && loadPriority(bundle) === 0;
+        if (primary) pendingPreview -= 1;
+        const previewReady = primary && !pendingPreview;
+        // Only buildings cast Hong Kong shadows. Bake once before revealing
+        // the preview instead of changing the lighting at the RT handoff.
+        if (previewReady) this.#updateContacts();
+        report({phase: "loading", activeBundle: readyBundle, previewReady, force: true});
         activeBundleStates.delete(bundle.bundle_id);
         if (this.#shouldYieldAfterBundleAdd(entry)) {
           await new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -1414,7 +1490,8 @@ export class Viewer {
 
     const workerCount = Math.min(BUNDLE_LOAD_CONCURRENCY, toAdd.length);
     await Promise.all(Array.from({length: workerCount}, () => loadNextBundle()));
-    if (total) this.#updateContacts();
+    if (total && !lightPreview) this.#updateContacts();
+    this.#updateHongKongContext();
     if (firstLoadError) {
       throw firstLoadError;
     }
@@ -1427,6 +1504,7 @@ export class Viewer {
   }
 
   clearModels() {
+    this.cityLod?.clear();
     this.contacts?.clear();
     for (const bundleId of [...this.modelEntries.keys()]) {
       this.#removeBundle(bundleId);
@@ -1434,6 +1512,7 @@ export class Viewer {
     this.meshMaterials = [];
     this.meshesLoaded = 0;
     this.loadedTileIds.clear();
+    this.#updateHongKongContext();
     this.selectedBundleTiles = null;
     this.tileBundleCounts.clear();
     this.tileExpectedBundleCounts.clear();
@@ -1556,24 +1635,23 @@ export class Viewer {
       bundleUrl(bundle),
       {onProgress},
     );
-    if (!geometry.getAttribute("normal")) {
-      onProgress({phase: "parsing", loadedBytes: bundleSizeBytes(bundle), totalBytes: bundleSizeBytes(bundle)});
-      geometry.computeVertexNormals();
-    }
-
     const layer = displayLayerForBundle(bundle);
-    const material = this.#createBundleMaterial(bundle);
+    if (this.hongKong && bundle.category === "BUILDING") addFacadeTints(geometry);
+    const material = this.#createBundleMaterial(bundle, geometry);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.renderOrder = layer.renderOrder;
     return mesh;
   }
 
-  #createBundleMaterial(bundle) {
+  #createBundleMaterial(bundle, geometry) {
     const style = styleForBundle(bundle);
     const transparent = Boolean(style.transparent) || bundle.bsdf_id === "itu_wet_ground";
     const layer = displayLayerForBundle(bundle);
     const base = {
       color: colorForBundle(bundle),
+      // A glTF primitive without NORMAL uses geometric face normals. Computing
+      // vertex normals here would smooth the newly shared roof/wall edges.
+      flatShading: !geometry.hasAttribute("normal"),
       side: THREE.DoubleSide,
       transparent,
       opacity: transparent ? (style.opacity ?? 0.86) : 1.0,
@@ -1591,7 +1669,9 @@ export class Viewer {
         roughness: style.roughness ?? 0.88,
         metalness: style.metalness ?? 0.0,
       });
-    if (this.atlas && bundle.category === "BUILDING") styleAtlasBuilding(material);
+    if (this.hongKong || (this.atlas && bundle.category === "BUILDING")) {
+      this.contacts.apply(material, bundle.category);
+    }
     if (this.atlas && bundle.category === "TERRAIN_TB") {
       material.color.set("#bfcbd2");
       this.contacts.apply(material);
@@ -1601,7 +1681,7 @@ export class Viewer {
 
   #replaceBundleMaterial(entry) {
     const previous = entry.object.material;
-    entry.object.material = this.#createBundleMaterial(entry.bundle);
+    entry.object.material = this.#createBundleMaterial(entry.bundle, entry.object.geometry);
     previous?.dispose?.();
   }
 
@@ -1656,6 +1736,7 @@ export class Viewer {
       faceCount: this.#geometryFaceCount(object.geometry),
     };
     this.modelEntries.set(bundle.bundle_id, entry);
+    this.cityLod?.add(entry);
     this.#markModelBoundsDirty();
     this.meshMaterials.push(object.material);
     this.meshesLoaded += bundle.mesh_count;
@@ -1674,6 +1755,7 @@ export class Viewer {
       return;
     }
 
+    this.cityLod?.remove(entry);
     this.modelGroup.remove(entry.object);
     entry.object.geometry?.dispose();
     entry.object.material?.dispose();
@@ -1692,6 +1774,8 @@ export class Viewer {
   }
 
   dispose() {
+    if (this.hongKong) this.clearModels();
+    this.hkAppearance?.dispose();
     this.contacts?.clear();
     this.basemap?.dispose?.();
     this.basemap = null;

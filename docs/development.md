@@ -101,6 +101,113 @@ The five analysis Features share the active scene.
 - **Radar Sensing**: bounded in-memory `RadarJobManager` (`/api/radar/jobs`) combining Sionna RT 2.2.0 `RCSSolver` (target echoes, up to 4,096 samples and 512 buffered legs per scattering point) and `PathSolver` (clutter/direct paths) with OFDM + CA-CFAR post-processing, isolated 3D Viewer Layers, and 4 CC BY 4.0 drone models. Results stay in memory with no export route.
 - **DeepMIMO**: dedicated worker subprocess (`/api/deepmimo/jobs`) supporting cancellation, persistent job metadata across restarts, and ZIP download leases.
 
+### Hong Kong render cache and loading benchmark
+
+Open3Dhk render bundles preserve Float32 positions, triangle order and facade
+boundaries. Meshes with unshared corners use indexed positions and flat shading.
+Bundles with shared source corners retain their vertex normals. The compact
+format invalidates older Hong Kong render caches once. Sionna RT continues to
+load the original XML and PLY files.
+
+To benchmark the four installed sample tiles on macOS, build the Workbench,
+install the browser test dependencies and run from the repository root:
+
+```bash
+set -a; . ./.oat-env; set +a
+./.venv/bin/python -m backend.tools.build_tile_bundles --compress
+OAT_PORT=8091 OAT_HK_BENCH=1 OAT_TEST_PYTHON="$PWD/.venv/bin/python" \
+  npm --prefix tests/browser test -- hong_kong_load.spec.js
+```
+
+The benchmark starts a dedicated server. Each pair of `HK_LOAD` rows measures a
+fresh RT selection followed by the same selection with RT ready. Every run uses
+a new browser context. Times in milliseconds start at **Load Selected Tiles**.
+`base` and `all` count registered geometry bundles, `preview` marks the map
+giving way to the canvas and `visible` marks the interactive workbench.
+`arrays` counts attribute and index bytes in MiB, excluding textures and other
+browser allocations. Cache generation is outside these timings.
+
+### Hong Kong rendering detail
+
+The viewer starts drawing the original GLBs while a module worker partitions
+large opaque bundles into 125 × 120 m cells. Each triangle belongs to one
+cell. Its entire extent contributes to the cell bounds for frustum culling.
+The worker encodes the original faces as contiguous index ranges and generates
+three coarser index sets for flat-shaded meshes. They share the original vertex
+attributes. Smooth meshes use spatial culling at full resolution. Small or
+transparent bundles retain the standard Three.js rendering path.
+
+Auto selects detail from projected scale with a 10% hysteresis band. Fast
+switches to coarser geometry earlier. Quality keeps full resolution and still
+culls off-screen cells. Picking and baked shadows use the original mesh in
+every mode. Changes to the display indices never reach Sionna RT.
+
+For profiling, wait for `viewer.cityLod.pending` to reach zero, then sample
+`viewer.cityLod.stats` and `viewer.renderer.info.render` after a frame. The
+four entries in `stats.levels` count visible cells from full to coarsest
+detail. Loaded category counts describe the source geometry.
+
+### Hong Kong architectural materials, sunlight and city background
+
+Hong Kong scenes use matte architectural materials and brighter roof planes.
+Render bundles contain geometry and facade tones only. The FPS menu offers
+three approximate summer solstice daylight presets for 22.29° N and a sky
+and city background switch. Fast mode turns off contact shadows. Changes to
+these controls leave the current RT selection unchanged.
+
+To build the optional city background for the installed survey, use the
+normal Python runtime with the following extra dependencies.
+
+```bash
+./.venv/bin/python -m pip install Pillow==12.2.0 mapbox-vector-tile==2.3.0 pyproj==3.7.2 scipy
+./.venv/bin/python -m backend.tools.build_hk_context
+```
+
+The context builder downloads a 10 km square of map and terrain tiles, using
+the scene origin in HK1980 Grid metres. The independent background is clipped
+at the selected survey rectangles. Its simplified buildings, roads, vegetation
+and relief provide visual context only. Neither picking nor RT reads this
+group. Rebuild context after changing the installed survey area. A missing
+context cache leaves the sky available. If the active selection exceeds 32
+tiles or includes an unknown rectangle, the viewer hides the backdrop terrain
+and blocks to avoid obscuring the survey.
+
+The builder writes `scene/cache/open3dhk/context.json` and caches source
+tiles in the generated data directory. Restart the server and refresh
+the browser after rebuilding to update versioned bundle URLs. Review
+[the data credits and terms](data-licenses.md) before sharing results.
+
+### Sionna RT loading and reuse
+
+The RT selection XML groups long runs of plain, flat-shaded PLY shapes with
+the same material into Mitsuba merge batches. The outer Sionna merge still
+receives every original vertex and triangle in source order within each
+material. The shape count tracks the original input meshes.
+
+The runtime keeps one previous selection in memory. A return to that selection
+gets a new generation and restores the default carrier and antenna arrays.
+Reuse requires the same catalog snapshot, unchanged PLY file metadata, a
+matching scene and no leftover devices. Clearing the selection or switching
+scenes releases both entries. `OAT_RT_STANDBY_MESH_BYTES` limits the total input
+file size eligible for standby (default 512 MiB, zero disables it). Actual
+resident memory also includes acceleration structures and device buffers.
+`cache_hit` in `/api/rt/scene-selection` reports the last completed load's
+standby hit. Requesting the already active selection keeps its current status.
+
+Run the following command from the repository root in the configured runtime
+environment for each fresh process.
+
+```bash
+PYTHONPATH="$PWD" ./.venv/bin/python tests/benchmark_hk_rt.py
+```
+
+The `HK_RT` JSON line includes request-to-ready times in seconds for the four
+Hong Kong tiles, a repeat, tile C alone and the return to all four. Catalog
+construction, hashing and link solving are outside the timers. Compare the
+ordered geometry hashes, path interactions, powers, delays and taps across
+runs on the same backend. Mitsuba object IDs and raw path indices can vary
+between runs. The benchmark uses temporary selection XML and an isolated runtime.
+
 ### Global Scene Explorer
 
 The Explorer prepares scenes in the background. **Switch scene** activates

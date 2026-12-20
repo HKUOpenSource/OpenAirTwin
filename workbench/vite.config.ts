@@ -35,6 +35,9 @@ function toPosixPath(value: string): string {
 function collectJavaScriptFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const absolutePath = resolve(directory, entry.name);
+    // Vite emits module workers from new Worker(new URL(...)). They have
+    // their own global scope and must not also become browser entry points.
+    if (entry.isDirectory() && entry.name === "workers") return [];
     if (entry.isDirectory()) return collectJavaScriptFiles(absolutePath);
     if (
       !entry.isFile() ||

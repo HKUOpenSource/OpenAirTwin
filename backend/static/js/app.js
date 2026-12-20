@@ -209,6 +209,11 @@ async function handleAppShellCommand(command) {
   if (command.name === "entry.tile.toggle") {
     return sceneRenderState.setTileChecked(payload.tileId, Boolean(payload.checked));
   }
+  if (command.name === "performance.hongKong.set") {
+    currentViewer().setHongKongAppearance(payload);
+    performancePanel.syncPerformanceUi();
+    return;
+  }
   if (command.name === "performance.mode.select") {
     if (!PERFORMANCE_MODES.has(payload.mode)) return;
     state.performance.mode = payload.mode;

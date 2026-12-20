@@ -73,30 +73,44 @@ class RealRuntimeSmokeTests(unittest.TestCase):
             xml_declaration=True,
         )
 
-    def ready_runtime(self):
+    def ready_runtime(self, scene_root=None):
         from backend.rt.runtime import RTRuntime
         from backend.scene.tile_scene_xml import TileSceneXmlBuilder
 
-        builder = TileSceneXmlBuilder(self.scene_root, self.root / "runtime_scene_xml")
+        builder = TileSceneXmlBuilder(scene_root or self.scene_root, self.root / "runtime_scene_xml")
         runtime = RTRuntime(3.5e9, builder)
-        runtime.request_scene_selection(["SMOKE"])
+        self.addCleanup(runtime.request_scene_selection, [])
+        self.select(runtime, "SMOKE")
+        return runtime
+
+    def select(self, runtime, tile):
+        runtime.request_scene_selection([tile])
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
             status = runtime.status_dict()
             if status["status"] == "ready":
-                self.addCleanup(self.release_runtime, runtime)
-                return runtime
+                return status
             if status["status"] == "failed":
                 self.fail(f"real Sionna RT scene failed to load: {status['message']}")
             time.sleep(0.01)
         self.fail(f"timed out loading real Sionna RT scene: {runtime.status_dict()}")
 
-    @staticmethod
-    def release_runtime(runtime) -> None:
-        with runtime.lock:
-            runtime.scene = None
-            runtime.status = "empty"
-        runtime._flush_runtime_memory()
+    def test_reuse_restores_default_frequency_and_arrays(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = shutil.copytree(self.scene_root, Path(tmp) / "scene")
+            shutil.copytree(root / "meshes/SMOKE", root / "meshes/OTHER")
+            xml = (root / "tiles/SMOKE.xml").read_text()
+            (root / "tiles/OTHER.xml").write_text(xml.replace("SMOKE", "OTHER"))
+            runtime = self.ready_runtime(root)
+            original = runtime.scene
+            runtime.set_frequency(2.4e9)
+            tx, rx = original.tx_array, original.rx_array
+            self.select(runtime, "OTHER")
+            self.assertTrue(self.select(runtime, "SMOKE")["cache_hit"])
+            self.assertIs(runtime.scene, original)
+            self.assertEqual(float(original.frequency[0]), 3.5e9)
+            self.assertIsNot(original.tx_array, tx)
+            self.assertIsNot(original.rx_array, rx)
 
     def test_real_link_solver_and_channel_taps(self) -> None:
         from backend.rt.solve_link import solve_link
