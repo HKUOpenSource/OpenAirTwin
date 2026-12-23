@@ -48,6 +48,13 @@ primitives, and the shared Asset Manager instead of adding mode-specific
 branches to `app.js` or `viewer.js`. Existing compatibility facades (`api.js`
 exports, global `state` fields, and Viewer helpers) remain intact.
 
+The Measurement workspace is a shell-level tool rather than a Feature catalog
+entry. It is the sixth `Measure` segment in the top-bar workspace mode radio
+group. Its `backend/static/js/measure/measure_controller.js` owns surface
+picking and publishes its snapshot into `ShellStore`; the viewer exposes a
+dedicated measure layer and `measure-overlay` primitive for its point markers
+and guides.
+
 The Entry Map uses **OpenFreeMap Positron** through the lazy-loaded MapLibre GL
 Leaflet adapter in [`workbench/src/runtime/entry-basemap.ts`](../../workbench/src/runtime/entry-basemap.ts).
 Leaflet owns tile-grid selection while MapLibre renders only the tile-pane WebGL
@@ -67,19 +74,23 @@ mode ([ADR 0003](../adr/0003-adopt-astryx-design-system.md)).
   `reset, astryx-base, astryx-theme, oat-theme, oat-layout, oat-charts`.
 - **Single React Root**: Production mounts one `app-shell` root wrapped in
   `<Theme theme={neutralTheme} mode="light">` via `ReactRootRegistry`.
-- **Unidirectional State**: Domain controllers publish immutable snapshots to
-  `ShellStore`, `ControlsStore`, `ResultDockModel`, and `DeepMimoDatasetStore`
+- **Unidirectional State**: Domain controllers, the Measurement controller, and the app-shell Explorer model
+  publish immutable snapshots to `ShellStore`, `ControlsStore`,
+  `ResultDockModel`, `DeepMimoDatasetStore`, and `ExplorerModel`
   (`ObservableStateAdapter` + `useSyncExternalStore`); React components dispatch
   typed `UiCommand` actions through `CommandBus`.
-- **Explorer Exception**: The Global Scene Explorer modal
+- **Explorer State**: The Global Scene Explorer modal
   (`workbench/src/app-shell/SceneExplorer.tsx`, `LibraryPanel.tsx`,
-  `ExplorerPanels.tsx`, `WorldMap.tsx`) calls `/api/explorer/*` directly via
+  `ExplorerPanels.tsx`, `WorldMap.tsx`) renders the `ExplorerModel` snapshot and
+  dispatches typed `explorer.*` commands. `explorer-model.ts` owns
+  `/api/explorer/*` access through
   [`workbench/src/app-shell/explorer-api.ts`](../../workbench/src/app-shell/explorer-api.ts)
-  because scene library management operates outside the five simulation feature
-  lifecycles.
+  and the polling loop; `WorldMap.tsx` only owns the registered `worldMap` host.
 - **Imperative Boundaries**: Three.js (`#view`), Leaflet + MapLibre GL
-  (`#entryMap`), SVG/Canvas charts, and the Radar GLB preview canvas remain
-  isolated behind `ImperativeHostRegistry`.
+  (`#entryMap` and the Explorer `worldMap` host), SVG/Canvas charts, and the
+  Radar GLB preview canvas remain isolated behind `ImperativeHostRegistry`.
+  Measurement surface picking and its guide overlay also stay inside the
+  viewer host rather than the React tree.
 
 See the [Workbench UI Contract](ui-workbench.md) and its machine-checked
 manifests ([`component-manifest.json`](contracts/component-manifest.json),

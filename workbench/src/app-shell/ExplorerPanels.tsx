@@ -293,11 +293,11 @@ export function SearchResults({
   choose,
 }: {
   places: Place[];
-  choose: (place: Place) => void;
+  choose: (index: number) => void;
 }) {
   return (
     <List density="compact" edge="outset">
-      {places.map((place) => {
+      {places.map((place, index) => {
         const [title, ...detail] = place.label.split(", ");
         return (
           <ListItem
@@ -310,7 +310,7 @@ export function SearchResults({
             }
             startContent={<MapPin size={16} />}
             onClick={() => {
-              choose(place);
+              choose(index);
             }}
           />
         );

@@ -323,6 +323,7 @@ export class Viewer {
     this.layers = new SceneLayerManager(this.scene);
     this.pathLayer = this.layers.create("shared", "paths");
     this.radiomapLayer = this.layers.create("radiomap", "heatmap", {order: 12});
+    this.measureLayer = this.layers.create("measure", "overlay", {order: 20});
     this.deepMimoRoiLayer = this.layers.create("deepmimo", "roi", {order: 16});
     this.mobilityLayer = this.layers.create("mobility", "trajectory");
     this.pathGroup = this.pathLayer.group;
@@ -1580,6 +1581,22 @@ export class Viewer {
   clearRadiomap() {
     this.radiomapLayer.clear();
     this.radiomapMesh = null;
+  }
+
+  renderMeasure(primitive) {
+    this.measureLayer.clear();
+    if (!primitive || (!primitive.a && !primitive.b)) {
+      return null;
+    }
+    return this.primitives.render(this.measureLayer, {
+      type: "measure-overlay",
+      renderOrder: 20,
+      ...primitive,
+    });
+  }
+
+  clearMeasure() {
+    this.measureLayer.clear();
   }
 
   clearDeepMimoRoi() {

@@ -134,6 +134,7 @@
     justify-content: center;
     flex: 0 1 auto;
     min-width: 0;
+    gap: 8px;
   }
 
   .oat-basemap-status {
@@ -384,6 +385,56 @@
     border-radius: 12px;
     box-shadow: var(--oat-shadow-floating);
     padding: 5px 8px;
+  }
+
+  .oat-measure-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .oat-measure-toggle-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .oat-measure-summary {
+    display: block;
+    color: var(--color-text-primary, #0f172a);
+    font-size: 18px;
+    font-weight: 800;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .oat-measure-coordinate-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .oat-measure-point-badge {
+    display: grid;
+    place-items: center;
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.14);
+    color: #b45309;
+    font-size: 10px;
+    font-weight: 800;
+  }
+
+  .oat-measure-coordinate-row
+    + .oat-measure-coordinate-row
+    .oat-measure-point-badge {
+    border-color: rgba(34, 211, 238, 0.45);
+    background: rgba(34, 211, 238, 0.14);
+    color: #0e7490;
   }
 
   .oat-bar-divider {

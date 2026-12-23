@@ -18,18 +18,19 @@ import {
   Search,
 } from "lucide-react";
 import { Corners, RemovedScenes, SceneList } from "./ExplorerPanels.tsx";
+import { useUiCommand } from "../app/use-ui-command.ts";
 import {
   displaySize,
-  explorer,
   sceneName,
   type Library,
+  type LibraryView,
   type Removal,
   type Scene,
-  type StorageSummary,
 } from "./explorer-api.ts";
+import type { ExplorerStorageSnapshot } from "./explorer-model.ts";
 
-export type LibraryView =
-  { kind: "storage" } | { kind: "details" | "rename"; scene: Scene } | null;
+export type LibraryTarget =
+  { kind: "storage" } | { kind: "details" | "rename"; key: string } | null;
 
 const orders = [
   "Default",
@@ -41,15 +42,16 @@ type Order = (typeof orders)[number];
 
 interface Props {
   view: LibraryView;
-  navigate: (view: LibraryView) => void;
+  navigate: (view: LibraryTarget) => void;
   library: Library;
   disabled: boolean;
   latest: string | null;
+  working: boolean;
+  storage: ExplorerStorageSnapshot;
   restore: (item: Removal) => void;
   manage: (scene: Scene) => void;
   rename: (scene: Scene, name: string) => void;
   choose: (scene: Scene) => void;
-  onClear: () => void;
 }
 
 function filteredScenes(library: Library, query: string, order: Order) {
@@ -84,11 +86,12 @@ export function LibraryPanel({
   library,
   disabled,
   latest,
+  working,
+  storage,
   restore,
   manage,
   rename,
   choose,
-  onClear,
 }: Props) {
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<Order>("Default");
@@ -96,7 +99,7 @@ export function LibraryPanel({
     navigate(null);
   };
   const edit = (scene: Scene) => {
-    navigate({ kind: "rename", scene });
+    navigate({ kind: "rename", key: scene.key });
   };
   if (view?.kind === "rename")
     return (
@@ -125,13 +128,7 @@ export function LibraryPanel({
           <h2>{view.kind === "storage" ? "Storage" : "Scene details"}</h2>
         </div>
         {view.kind === "storage" ? (
-          <StoragePanel
-            onClear={onClear}
-            working={
-              library.job?.status === "preparing" ||
-              library.job?.status === "cancelling"
-            }
-          />
+          <StoragePanel storage={storage} working={working} />
         ) : (
           <SceneInfo
             scene={view.scene}
@@ -184,7 +181,7 @@ export function LibraryPanel({
           choose={choose}
           manage={manage}
           inspect={(scene) => {
-            navigate({ kind: "details", scene });
+            navigate({ kind: "details", key: scene.key });
           }}
           rename={edit}
         />
@@ -535,56 +532,22 @@ function SceneInfo({
 
 function StoragePanel({
   working,
-  onClear,
+  storage,
 }: {
   working: boolean;
-  onClear: () => void;
+  storage: ExplorerStorageSnapshot;
 }) {
-  const [summary, setSummary] = useState<StorageSummary | null>(null);
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
+  const dispatch = useUiCommand();
   const [confirm, setConfirm] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  const { summary, error, clearing } = storage;
   useEffect(() => {
-    let live = true;
-    void explorer<StorageSummary>("/storage")
-      .then((result) => {
-        if (live) setSummary(result);
-      })
-      .catch((reason: unknown) => {
-        if (live)
-          setError(
-            reason instanceof Error ? reason.message : "Storage unavailable.",
-          );
-      });
-    return () => {
-      live = false;
-    };
-  }, [revision]);
+    void dispatch({ name: "explorer.storage.refresh", payload: undefined });
+  }, [dispatch]);
   function refresh() {
-    setError("");
-    setSummary(null);
-    setRevision((v) => v + 1);
-  }
-  async function clear() {
-    if (!summary || clearing || working) return;
-    setConfirm(false);
-    setClearing(true);
-    try {
-      const result = await explorer<StorageSummary>("/clear-cache", {
-        version: summary.version,
-        revision: summary.revision,
-      });
-      setSummary(result);
-      onClear();
-    } catch (reason) {
-      setSummary(null);
-      setError(
-        reason instanceof Error ? reason.message : "Could not clear cache.",
-      );
-    } finally {
-      setClearing(false);
-    }
+    void dispatch({
+      name: "explorer.storage.refresh",
+      payload: undefined,
+    });
   }
   if (error)
     return (
@@ -693,7 +656,12 @@ function StoragePanel({
           actionVariant="destructive"
           onOpenChange={setConfirm}
           onAction={() => {
-            void clear();
+            if (clearing || working) return;
+            setConfirm(false);
+            void dispatch({
+              name: "explorer.storage.clear",
+              payload: undefined,
+            });
           }}
         />
       ) : null}

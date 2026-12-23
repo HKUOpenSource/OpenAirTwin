@@ -11,8 +11,11 @@ import { useUiCommand } from "../../app/use-ui-command.ts";
 import type { ImperativeHostRegistry } from "../../runtime/host-registry.ts";
 import type {
   ControlsSnapshot,
+  MeasureSnapshot,
+  WorkspaceView,
   WorkbenchFeatureId,
 } from "../../runtime/workbench-store.ts";
+import { MeasurePanel } from "../measure/MeasurePanel.tsx";
 import { DeepMimoControls } from "./DeepMimoControls.tsx";
 import { LinkControls } from "./LinkControls.tsx";
 import { MobilityControls } from "./MobilityControls.tsx";
@@ -74,13 +77,32 @@ export function LeftInspector({
   controls,
   collapsed,
   hosts,
+  measure,
+  workspaceView,
 }: {
   readonly controls: ControlsSnapshot;
   readonly collapsed: boolean;
   readonly hosts: ImperativeHostRegistry;
+  readonly measure: MeasureSnapshot;
+  readonly workspaceView: WorkspaceView;
 }) {
   const dispatch = useUiCommand();
   const [activeTab, setActiveTab] = useState<"workflow" | "solver">("workflow");
+  if (workspaceView === "measure") {
+    return (
+      <aside
+        className="oat-left-rail oat-dense-surface"
+        data-collapsed={collapsed}
+        aria-hidden={collapsed}
+        aria-label="Measurement parameters"
+        data-testid="left-inspector"
+      >
+        <div className="oat-rail-scroll">
+          <MeasurePanel measure={measure} />
+        </div>
+      </aside>
+    );
+  }
   const mode = controls.activeMode;
   const meta = MODE_META[mode];
 

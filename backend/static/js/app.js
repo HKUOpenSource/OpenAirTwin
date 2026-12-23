@@ -17,6 +17,7 @@ import {FEATURE_CATALOG} from "/js/features/feature_catalog.js?v=20260723-radar-
 import {createAppDialogController} from "/js/controllers/app_dialog_controller.js?v=20260604-app-dialog";
 import {createDevicePickingController} from "/js/controllers/device_picking_controller.js?v=20260519-mode-isolation";
 import {createEntryMapController} from "/js/entry_map.js";
+import {createMeasureController} from "/js/measure/measure_controller.js";
 import {createPerformancePanelController} from "/js/performance_panel.js";
 import {createSceneRenderStateController} from "/js/scene_render_state.js?v=20260723-empty-devices";
 import {createSolverControlsController} from "/js/solver_controls.js?v=20260723-empty-devices";
@@ -60,6 +61,7 @@ let entryMapController = null;
 let solverControls = null;
 let sceneRenderState = null;
 let devicePicking = null;
+let measureController = null;
 
 function initializeControllers() {
   dialogController = createAppDialogController(context);
@@ -68,6 +70,16 @@ function initializeControllers() {
   solverControls = createSolverControlsController(context);
   sceneRenderState = createSceneRenderStateController(context);
   devicePicking = createDevicePickingController(context);
+  measureController = createMeasureController({
+    state,
+    shellUi: appShellRuntime.shell,
+    getViewer: currentViewer,
+    renderAll: () => sceneRenderState.renderAll(),
+    devicePicking,
+    viewElement: appShellRuntime.element("view"),
+  });
+  measureController.attachPointerEvents();
+  measureController.refresh();
   Object.assign(context.controllers, {
     dialogs: dialogController,
     performance: performancePanel,
@@ -75,6 +87,7 @@ function initializeControllers() {
     solver: solverControls,
     scene: sceneRenderState,
     devicePicking,
+    measure: measureController,
   });
 }
 
@@ -250,6 +263,14 @@ async function handleAppShellCommand(command) {
   if (command.name === "workbench.mode.select") {
     const definition = featureRegistry.get(payload.mode);
     if (!definition) return;
+    if (state.workspaceView === "measure") {
+      state.workspaceView = "analysis";
+      appShellRuntime.shell.patch((current) => ({
+        ...current,
+        workspaceView: "analysis",
+      }));
+      measureController.setActive(false);
+    }
     solverControls.cancelLivePreview();
     devicePicking.stopTxOrbit();
     devicePicking.clearActiveDevice({render: false});
@@ -257,11 +278,46 @@ async function handleAppShellCommand(command) {
     sceneRenderState.renderAll();
     return;
   }
+  if (command.name === "workbench.view.select") {
+    const view = payload.view === "measure" ? "measure" : "analysis";
+    state.workspaceView = view;
+    appShellRuntime.shell.patch((current) => ({...current, workspaceView: view}));
+    if (view === "measure") {
+      devicePicking.clearActiveDevice({render: false});
+      measureController.setActive(true);
+    } else {
+      measureController.setActive(false);
+    }
+    sceneRenderState.renderAll();
+    measureController.refresh();
+    return;
+  }
+  if (command.name === "measure.mode.set") {
+    measureController.setMode(payload.mode);
+    return;
+  }
+  if (command.name === "measure.unit.set") {
+    measureController.setUnit(payload.unit);
+    return;
+  }
+  if (command.name === "measure.point.pick") {
+    measureController.armPick(payload.point);
+    return;
+  }
+  if (command.name === "measure.point.clear") {
+    measureController.clearPoint(payload.point || "all");
+    return;
+  }
+  if (command.name === "measure.point.set") {
+    measureController.setCoordinate(payload.point, payload.axis, payload.value);
+    return;
+  }
   if (command.name === "workbench.transient.dismiss") {
     closeFeatureTransientUi();
     return;
   }
   if (command.name === "viewer.precision.escape") {
+    if (measureController.cancelPick()) return;
     devicePicking.handleDevicePrecisionEscape({key: "Escape", preventDefault() {}});
     return;
   }
@@ -380,6 +436,7 @@ async function bootstrap() {
 
 window.addEventListener("pagehide", () => {
   featureRegistry.dispose(context);
+  measureController?.dispose?.();
   devicePicking?.dispose?.();
   sceneRenderState?.dispose?.();
   viewerRef.current?.dispose?.();

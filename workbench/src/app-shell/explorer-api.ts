@@ -50,6 +50,8 @@ export interface Scene {
   skipped?: number | null;
   tiles: number | null;
 }
+export type LibraryView =
+  { kind: "storage" } | { kind: "details" | "rename"; scene: Scene } | null;
 export function sceneName(scene: Pick<Scene, "label">) {
   return scene.label.replace(/ · (Open3D HK|GlobalBuildingAtlas)$/u, "");
 }
