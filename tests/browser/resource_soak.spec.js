@@ -20,7 +20,7 @@ test("release soak returns UI resources and heap to their stable bounds", async 
     process.env.OAT_RUN_SOAK_TESTS !== "true",
     "Run the long soak during full CI or release validation",
   );
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   await installPhase0ResourceProbe(page);
   await openDeterministicApp(page);
   await enableRealViewer(page);

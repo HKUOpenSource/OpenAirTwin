@@ -63,6 +63,12 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 - Aligned the Radio Map density selector in `RadiomapControls.tsx` to `D1–D3`,
   matching the backend `MAX_RADIOMAP_DENSITY_LEVEL = 3` limit.
+- Removed unused `@astryxdesign/cli` and updated `parse5` in `workbench/` to
+  resolve npm development audit advisories, separated blocking production
+  `npm audit` checks from advisory dev-dependency reports in CI, ignored the
+  unpatched transitive Pillow `ImageMath` advisory (`CVE-2026-137940`) until an
+  upstream fix is released, and increased the scheduled browser soak timeout to
+  avoid software-WebGL runner timeouts.
 
 ### Documentation
 

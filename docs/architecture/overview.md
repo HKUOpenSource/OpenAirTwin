@@ -154,7 +154,8 @@ changed paths:
 - Backend Python, scene data, installer, `requirements*.txt`, or runtime test
   changes trigger Sionna RT CPU smoke and GBA propagation checks.
 - Dependency or license changes trigger `pip-audit`, `npm audit` across all
-  three lockfiles (including dev dependencies), and
+  three lockfiles (blocking on production High/Critical advisories; reporting
+  dev-dependency advisories as artifacts), and
   `tools/audit_release_dependencies.py`.
 - Packaging, installer, or build script changes run deterministic archive and
   clean-install smoke checks.

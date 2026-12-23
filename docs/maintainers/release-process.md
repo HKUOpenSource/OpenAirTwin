@@ -41,9 +41,11 @@ manual `workflow_dispatch`, CI automatically executes:
   Serious violations), Explorer workflows, and resource soak tests
   (`OAT_RUN_SOAK_TESTS=true`: zero growth in callbacks/timers/nodes/canvases/labels,
   median heap growth `<= 8 MiB` and `<= 20%`).
-- **Security & license audit**: `pip-audit`, `npm audit --package-lock-only --include=dev --audit-level=high`
-  across `workbench/`, `website/`, and `tests/browser/`, plus
-  `tools/audit_release_dependencies.py`. High or Critical findings block release.
+- **Security & license audit**: `pip-audit`, production
+  `npm audit --package-lock-only --omit=dev --audit-level=high` (blocking) plus
+  advisory dev-dependency audit reports across `workbench/`, `website/`, and
+  `tests/browser/`, and `tools/audit_release_dependencies.py`. High or Critical
+  runtime findings block release.
 - **Deterministic archive & clean install**: Byte-for-byte identical
   `openairtwin-<version>.tar.gz` from two builds, `.sha256` checksum, CycloneDX
   SBOM (`.cdx.json`), English archive gate, and clean-install smoke test without

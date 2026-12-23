@@ -134,7 +134,14 @@ jobs:
       - name: Audit Python runtime dependencies
         run: |
           mkdir -p dist/audit
-          python -m pip_audit --requirement requirements.txt --format json --output dist/audit/python.json
+          # CVE-2026-137940 (Pillow ImageMath INT32_MIN / -1): transitive via
+          # matplotlib; no upstream fix published yet and OpenAirTwin does not
+          # call PIL.ImageMath. Remove once a patched Pillow release is available.
+          python -m pip_audit \
+            --requirement requirements.txt \
+            --ignore-vuln CVE-2026-137940 \
+            --format json \
+            --output dist/audit/python.json
 
       - name: Audit npm lockfiles
         if: ${{ !cancelled() }}
@@ -142,8 +149,15 @@ jobs:
           mkdir -p dist/audit
           status=0
           for project in workbench website tests/browser; do
-            npm --prefix "$project" audit --package-lock-only --include=dev --audit-level=high --json \
-              > "dist/audit/${project##*/}-npm.json" || status=1
+            # Production runtime advisories (High/Critical) block CI.
+            npm --prefix "$project" audit --package-lock-only --omit=dev --audit-level=high --json \
+              > "dist/audit/${project##*/}-npm-prod.json" || status=1
+            # Dev-dependency advisories are recorded as artifacts and warnings
+            # without blocking CI on upstream test/lint tooling CVEs.
+            if ! npm --prefix "$project" audit --package-lock-only --include=dev --audit-level=high --json \
+              > "dist/audit/${project##*/}-npm.json"; then
+              echo "::warning::${project} devDependencies contain high/critical npm audit advisories (see dist/audit/${project##*/}-npm.json)"
+            fi
           done
           exit "$status"
 
