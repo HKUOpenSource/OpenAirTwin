@@ -3,16 +3,33 @@ from __future__ import annotations
 from html import unescape
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DOCUMENT_PATHS = (
-    PROJECT_ROOT / "README.md",
-    PROJECT_ROOT / "CHANGELOG.md",
-    *sorted((PROJECT_ROOT / "docs").glob("*.md")),
-    *sorted((PROJECT_ROOT / "docs").glob("*.html")),
-)
+ARCHITECTURE_HTML = PROJECT_ROOT / "docs" / "architecture" / "openairtwin-architecture.html"
+
+
+def tracked_document_paths() -> tuple[Path, ...]:
+    result = subprocess.run(
+        ["git", "ls-files", "-co", "--exclude-standard", "-z"],
+        cwd=PROJECT_ROOT,
+        check=True,
+        capture_output=True,
+    )
+    paths: list[Path] = []
+    for raw in result.stdout.split(b"\0"):
+        if not raw:
+            continue
+        relative = raw.decode("utf-8")
+        if relative in {"README.md", "CHANGELOG.md"} or (
+            relative.startswith("docs/") and relative.endswith((".md", ".html"))
+        ):
+            path = PROJECT_ROOT / relative
+            if path.is_file():
+                paths.append(path)
+    return tuple(sorted(paths))
 
 
 def document_text(path: Path) -> str:
@@ -21,7 +38,7 @@ def document_text(path: Path) -> str:
 
 class RadarDocumentationTests(unittest.TestCase):
     def test_release_documents_do_not_restore_stale_radar_claims(self) -> None:
-        combined = "\n".join(document_text(path) for path in DOCUMENT_PATHS)
+        combined = "\n".join(document_text(path) for path in tracked_document_paths())
         for stale in (
             "33blocks",
             "e913c9bf161243b9b6b1085677908edc",
@@ -35,9 +52,7 @@ class RadarDocumentationTests(unittest.TestCase):
                 self.assertNotIn(stale, combined)
 
     def test_radar_architecture_documents_the_fifth_feature_and_job_flow(self) -> None:
-        architecture = unescape(
-            document_text(PROJECT_ROOT / "docs" / "openairtwin-architecture.html")
-        )
+        architecture = unescape(document_text(ARCHITECTURE_HTML))
         for expected in (
             'data-feature-row="radar"',
             'id: "radar-front"',
@@ -48,7 +63,7 @@ class RadarDocumentationTests(unittest.TestCase):
             'from: "radar-exec", to: "rt-scene"',
             "/api/radar/jobs",
             "shared by all five analysis Features",
-            "visual snapshots for all five modes",
+            "Playwright E2E behavior, Axe accessibility",
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, architecture)
@@ -59,7 +74,7 @@ class RadarDocumentationTests(unittest.TestCase):
             r"\b(?:association|associated|unassociated|target\s+id)\b",
             re.IGNORECASE,
         )
-        for path in DOCUMENT_PATHS:
+        for path in tracked_document_paths():
             for paragraph in re.split(r"\n\s*\n", document_text(path)):
                 if processing_view.search(paragraph):
                     with self.subTest(path=path):

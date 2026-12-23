@@ -8,7 +8,8 @@ from tools.ci_scope import select_checks, workflow_checks
 @pytest.mark.parametrize("path, enabled", [
     ("backend/static/js/entry_map.js", set()),
     ("website/src/main.js", {"tutorial"}),
-    ("docs/development.md", {"tutorial"}),
+    ("docs/architecture/overview.md", {"tutorial"}),
+    ("docs/guides/data-licenses.md", {"tutorial", "audit"}),
     ("backend/solver.py", {"runtime"}),
     ("tests/test_real_runtime.py", {"runtime"}),
     ("tests/test_gba_geometry.py", {"runtime"}),

@@ -23,5 +23,5 @@ Because OpenAirTwin already runs on React 19, TypeScript, and Vite, adopting a s
 ## Consequences
 
 - Standard form controls (`NumberInput` with built-in units and `labelTooltip`, `Selector`, `TextInput`, `Switch`, `CheckboxInput`, `Slider`, `SegmentedControl`), overlays (`AlertDialog`, `Dialog`, `Popover`, `Tooltip`), and data displays (`MetadataList`, `ProgressBar`, `EmptyState`, `Card`, `SelectableCard`, `Badge`) replace thousands of lines of bespoke markup and CSS.
-- Production CSS gzip budget increases from 24 KiB to reflect Astryx's pre-compiled stylesheet (`~50 KiB` gzip for reset + core + neutral theme) while eliminating legacy `tokens.css` and `components.css`.
+- Production CSS gzip budget increases from 24 KiB to 72 KiB (`workbench/scripts/verify-build.mjs`) to accommodate Astryx's pre-compiled stylesheets (`~50 KiB` gzip for reset + core + neutral theme) while eliminating legacy `tokens.css` and `components.css`.
 - Adding new Features or parameters requires only state fields, command handlers, and concise React composition over `workbench/src/ui/` thin wrappers.

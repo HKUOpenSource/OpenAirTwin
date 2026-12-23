@@ -114,7 +114,25 @@ def audit_python_runtime(repository: Path) -> tuple[list[dict], list[str]]:
 def audit_runtime_contract(repository: Path) -> list[str]:
     violations = []
     notices = (repository / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
-    for dependency in (*PYTHON_RUNTIME_DEPENDENCIES, *BROWSER_RUNTIME_DEPENDENCIES):
+    table_rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in notices.splitlines()
+        if line.strip().startswith("|")
+    ]
+    for dependency in PYTHON_RUNTIME_DEPENDENCIES:
+        matched = any(
+            len(cells) >= 3
+            and dependency.display_name in cells[0]
+            and cells[1] == dependency.version
+            and dependency.license_id in cells[2]
+            for cells in table_rows
+        )
+        if not matched:
+            violations.append(
+                f"THIRD_PARTY_NOTICES.md is missing or out of sync for "
+                f"{dependency.display_name} {dependency.version} ({dependency.license_id})"
+            )
+    for dependency in BROWSER_RUNTIME_DEPENDENCIES:
         if dependency.display_name not in notices or dependency.license_id not in notices:
             violations.append(
                 f"THIRD_PARTY_NOTICES.md is missing {dependency.display_name} ({dependency.license_id})"

@@ -1,6 +1,6 @@
 # ADR 0001: Use React, TypeScript, and Vite for the Core Workbench
 
-- Status: Accepted
+- Status: Accepted (amended by ADR 0003: retired legacy DOM/pixel-freeze baseline)
 - Date: 2026-07-30
 - Decision scope: Core desktop workbench; excludes the tutorial website and Python backend
 

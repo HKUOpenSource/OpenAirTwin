@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 STATIC_ROOT = PROJECT_ROOT / "backend" / "static"
 JS_ROOT = STATIC_ROOT / "js"
 WORKBENCH_SRC = PROJECT_ROOT / "workbench" / "src"
-MANIFEST_PATH = PROJECT_ROOT / "docs" / "ui" / "component-manifest.json"
+MANIFEST_PATH = PROJECT_ROOT / "docs" / "architecture" / "contracts" / "component-manifest.json"
 
 
 def read(path: Path) -> str:
@@ -21,7 +22,7 @@ def load_manifest() -> dict:
 
 def test_component_manifest_declares_astryx_light_workbench() -> None:
     manifest = load_manifest()
-    assert manifest["schemaVersion"] == 7
+    assert manifest["schemaVersion"] == 8
     assert manifest["designSystem"] == "@astryxdesign/core"
     assert manifest["themePackage"] == "@astryxdesign/theme-neutral"
     assert manifest["themeMode"] == "light"
@@ -38,12 +39,17 @@ def test_component_manifest_declares_astryx_light_workbench() -> None:
         "RightAnalysisDrawer",
         "EntryMapScreen",
         "AppOverlays",
+        "SceneExplorer",
+        "LibraryPanel",
+        "ExplorerPanels",
+        "WorldMap",
     }
     for wrapper in wrappers.values():
         source_path = PROJECT_ROOT / wrapper["reactSource"]
         assert source_path.is_file(), source_path
         source = read(source_path)
-        assert "@astryxdesign/core" in source or "../ui/" in source
+        actual_primitives = sorted(set(re.findall(r"@astryxdesign/core/([A-Za-z0-9_]+)", source)))
+        assert wrapper["astryxPrimitives"] == actual_primitives, wrapper["name"]
 
 
 def test_app_providers_and_css_layers_enforce_astryx_light_theme() -> None:

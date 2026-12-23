@@ -6,6 +6,7 @@ import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from backend import __version__
 from backend.features.catalog import BACKEND_FEATURE_CATALOG, FEATURE_ROUTES
 from backend.features.core import BackendFeatureDefinition, FeatureServiceRegistry, RouteRegistry
 from backend.features.radar import RADAR_FEATURE
@@ -25,7 +26,7 @@ def read_app_css() -> str:
 
 def read_architecture_map() -> str:
     return unescape(
-        (PROJECT_ROOT / "docs" / "openairtwin-architecture.html").read_text(encoding="utf-8")
+        (PROJECT_ROOT / "docs" / "architecture" / "openairtwin-architecture.html").read_text(encoding="utf-8")
     )
 
 
@@ -255,7 +256,7 @@ def test_architecture_map_documents_react_bridge_and_production_delivery() -> No
         "workbench/src/runtime/ui-command.ts",
         "backend/workbench.py",
         "backend/static/js/controllers/radar_controller.js",
-        "Reviewed for OpenAirTwin 1.2.0",
+        f"Reviewed for OpenAirTwin {__version__}",
     )
     for expected in expected_contract:
         assert expected in source

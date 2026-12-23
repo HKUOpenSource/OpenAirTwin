@@ -1,72 +1,86 @@
 # Contributing to OpenAirTwin
 
-Thank you for your interest in improving **OpenAirTwin**. This guide explains how to set up a development environment, follow architectural and UI ownership conventions, and run verification checks before opening a pull request.
+Thank you for contributing to **OpenAirTwin**. Read the
+[Architecture & Development Guide](docs/architecture/overview.md) and the
+[Workbench UI Contract](docs/architecture/ui-workbench.md) before adding a new
+Feature or refactoring core modules.
 
-## Development Prerequisites
+## Prerequisites
 
-- **Python 3.11+** (all backend and test suites target Python 3.11)
-- **Node.js 22.13.0** and **npm 11.9.0** to match CI. The Workbench also supports local builds on Node.js 24.
-- **LLVM** on CPU-only hosts, or an **NVIDIA CUDA** driver for GPU ray tracing with Sionna RT 2.2.0
+- **Python 3.11+** (CI targets Python 3.11)
+- **Node.js 22.13.0** and **npm 11.9.0** to match CI (Workbench also supports
+  local builds on Node.js `^20.19.0`, `^22.13.0`, or `>=24`)
+- **LLVM** on CPU-only hosts, or an **NVIDIA CUDA (`sm_70+`)** driver for GPU
+  ray tracing with Sionna RT 2.2.0
 
 ## Local Development Setup
 
 ```bash
-# 1. Configure the Python runtime, sample scene and test runner
+# 1. Configure Python runtime, sample scene, and test runner
 python3 install.py --with-sample-scene
 ./.venv/bin/python -m pip install -r requirements-test.txt
 
 # 2. Install Frontend Workbench toolchain
 npm --prefix workbench ci
 
-# 3. Install Tutorial site and Playwright dependencies (as needed)
+# 3. Install Website and Playwright browser test dependencies (as needed)
 npm --prefix website ci
 (cd tests/browser && npm ci && npx playwright install chromium)
 ```
 
-For an existing checkout, follow the [upgrade steps](README.md#updating-an-existing-checkout)
-to refresh both the Python environment and the production Workbench.
+For an existing checkout, follow the
+[upgrade steps](README.md#updating-an-existing-checkout) to refresh Python
+dependencies and rebuild the Workbench.
 
-For fast UI iteration against a running backend server:
+### Local UI Iteration
+
+Load `.oat-env` first so LLVM/CUDA settings apply to the Python server:
 
 ```bash
-# Terminal 1: Start Python API server
-./.venv/bin/python tools/run_production_server.py
-
-# Terminal 2: Rebuild Workbench on edits
-npm --prefix workbench run build
+# Fast HMR development (starts backend API on :8090 + Vite dev server at http://127.0.0.1:5173/workbench/)
+set -a; . ./.oat-env; set +a
+OAT_PYTHON="$PWD/.venv/bin/python" npm --prefix workbench run dev
 ```
 
-## Architecture & Code Standards
-
-Read [`docs/development.md`](docs/development.md) and [`docs/openairtwin-architecture.html`](docs/openairtwin-architecture.html) before introducing new Features or refactoring core modules:
-
-1. **Feature Catalog Isolation**: Register new capabilities in `backend/static/js/features/feature_catalog.js` and `backend/features/catalog.py` rather than adding mode-specific branches to `app.js`, `viewer.js`, or `server.py`.
-2. **UI Design System (Astryx)**: Compose desktop workbench UI with Meta's **Astryx** library (`@astryxdesign/core`, `@astryxdesign/theme-neutral`, `lucide-react`) and domain wrappers in [`workbench/src/ui/`](workbench/src/ui/ParamFields.tsx), following [`docs/adr/0003-adopt-astryx-design-system.md`](docs/adr/0003-adopt-astryx-design-system.md).
-3. **Unidirectional State**: State flows strictly from domain stores into `WorkbenchStore` snapshots and React (`useSyncExternalStore`); interactions dispatch typed `UiCommand` objects through `CommandBus`.
-4. **Imperative Engine Boundaries**: Keep Three.js, Leaflet, MapLibre GL, and SVG/Canvas charts outside React component trees and access them only through `ImperativeHostRegistry`.
-5. **Backward-Compatible Contracts**: Preserve existing REST routes, JSON schemas, DOM IDs, and command names unless intentionally versioning a contract.
-
-## Verification Checklist
-
-Run the checks relevant to your changes before submitting a pull request:
+To test the exact production bundle served by Python:
 
 ```bash
-# Workbench typecheck, ESLint, Stylelint, Prettier, unit tests, and verified production bundle
+npm --prefix workbench run build
+set -a; . ./.oat-env; set +a
+./.venv/bin/python tools/run_production_server.py
+```
+
+## Verification Before Opening a PR
+
+Run the checks relevant to your changes:
+
+```bash
+# Workbench typecheck, ESLint, Stylelint, Prettier, Vitest & verified build
 npm --prefix workbench test
 
-# Python backend, contract, dependency, and UI ownership tests
+# Python backend, contract, dependency, and UI ownership suites
 ./.venv/bin/python -m pytest -q tests/
 
-# Browser end-to-end and Axe accessibility suite
+# Playwright browser E2E and Axe accessibility suite
 npm --prefix tests/browser run test:ci
 
-# Tutorial site and interactive architecture copy check (if editing docs/website)
+# Website contracts and build (if editing docs/ or website/)
 npm --prefix website test && npm --prefix website run build
 ```
 
+See [Architecture & Development Guide](docs/architecture/overview.md#continuous-integration--verification)
+for Sionna RT CPU smoke commands and CI scope rules.
+
 ## Pull Request Guidelines
 
-- Keep commits and pull requests focused on a single bug fix, Feature enhancement, or documentation improvement.
-- Update [`CHANGELOG.md`](CHANGELOG.md) under `## [Unreleased]` for user-visible changes.
-- Confirm `workbench/` production assets are freshly rebuilt (`backend/static/workbench/`) whenever `workbench/src/` changes.
-- Never commit untracked caches (`node_modules/`, `.venv/`, `generated/`, test traces, or temporary screenshots).
+- Follow feature catalog isolation (`backend/features/catalog.py`,
+  `backend/static/js/features/feature_catalog.js`) and unidirectional Astryx UI
+  boundaries ([UI Contract](docs/architecture/ui-workbench.md)).
+- Preserve existing REST routes, JSON schemas, and command names unless
+  intentionally versioning a contract.
+- If you edit `workbench/src/`, run `npm --prefix workbench run build` before
+  running local Python or Playwright tests. Note that `backend/static/workbench/`
+  is gitignored and built automatically in CI—do not commit build outputs.
+- Update [`CHANGELOG.md`](CHANGELOG.md) under `## [Unreleased]` for
+  user-visible changes, and keep all documentation and release-facing text in
+  English (`./.venv/bin/python tools/check_release_english.py`).

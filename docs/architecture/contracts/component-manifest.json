@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 8,
+  "designSystem": "@astryxdesign/core",
+  "themePackage": "@astryxdesign/theme-neutral",
+  "themeMode": "light",
+  "cssOwner": "workbench/src/styles/workbench.css",
+  "productionOwner": "react",
+  "reactProductionBoundaries": [
+    "app-shell"
+  ],
+  "wrappers": [
+    {
+      "name": "ParamFields",
+      "reactSource": "workbench/src/ui/ParamFields.tsx",
+      "astryxPrimitives": [
+        "CheckboxInput",
+        "Collapsible",
+        "HStack",
+        "Icon",
+        "NumberInput",
+        "Section",
+        "Selector",
+        "Slider",
+        "Switch",
+        "Text",
+        "TextInput",
+        "ToggleButton",
+        "Tooltip"
+      ]
+    },
+    {
+      "name": "WorkbenchChrome",
+      "reactSource": "workbench/src/ui/WorkbenchChrome.tsx",
+      "astryxPrimitives": [
+        "Badge",
+        "EmptyState",
+        "HStack",
+        "Text",
+        "Tooltip"
+      ]
+    },
+    {
+      "name": "TopWorkspaceBar",
+      "reactSource": "workbench/src/app-shell/TopWorkspaceBar.tsx",
+      "astryxPrimitives": [
+        "Badge",
+        "Button",
+        "CheckboxInput",
+        "Divider",
+        "HStack",
+        "IconButton",
+        "Popover",
+        "SegmentedControl",
+        "Switch",
+        "Text",
+        "Tooltip"
+      ]
+    },
+    {
+      "name": "LeftInspector",
+      "reactSource": "workbench/src/features/controls/LeftInspector.tsx",
+      "astryxPrimitives": [
+        "Badge",
+        "Button",
+        "HStack",
+        "ProgressBar",
+        "TabList",
+        "Text"
+      ]
+    },
+    {
+      "name": "DeviceBar",
+      "reactSource": "workbench/src/app-shell/DeviceBar.tsx",
+      "astryxPrimitives": [
+        "Button",
+        "HStack",
+        "IconButton",
+        "Text",
+        "ToggleButton",
+        "VStack"
+      ]
+    },
+    {
+      "name": "RightAnalysisDrawer",
+      "reactSource": "workbench/src/features/results/RightAnalysisDrawer.tsx",
+      "astryxPrimitives": [
+        "Badge",
+        "Button",
+        "Card",
+        "Divider",
+        "HStack",
+        "IconButton",
+        "SegmentedControl",
+        "TabList",
+        "Text",
+        "VStack"
+      ]
+    },
+    {
+      "name": "EntryMapScreen",
+      "reactSource": "workbench/src/app-shell/EntryMapScreen.tsx",
+      "astryxPrimitives": [
+        "Badge",
+        "Button",
+        "ClickableCard",
+        "Divider",
+        "HStack",
+        "IconButton",
+        "Text",
+        "TextInput",
+        "VStack"
+      ]
+    },
+    {
+      "name": "AppOverlays",
+      "reactSource": "workbench/src/app-shell/AppOverlays.tsx",
+      "astryxPrimitives": [
+        "AlertDialog",
+        "Badge",
+        "Button",
+        "Dialog",
+        "HStack",
+        "ProgressBar",
+        "Text",
+        "VStack"
+      ]
+    },
+    {
+      "name": "SceneExplorer",
+      "reactSource": "workbench/src/app-shell/SceneExplorer.tsx",
+      "astryxPrimitives": [
+        "Banner",
+        "Button",
+        "CheckboxInput",
+        "Divider",
+        "IconButton",
+        "SegmentedControl",
+        "StatusDot",
+        "TabList",
+        "Text",
+        "TextInput"
+      ]
+    },
+    {
+      "name": "LibraryPanel",
+      "reactSource": "workbench/src/app-shell/LibraryPanel.tsx",
+      "astryxPrimitives": [
+        "AlertDialog",
+        "Banner",
+        "Button",
+        "Divider",
+        "IconButton",
+        "MoreMenu",
+        "ProgressBar",
+        "Text",
+        "TextInput"
+      ]
+    },
+    {
+      "name": "ExplorerPanels",
+      "reactSource": "workbench/src/app-shell/ExplorerPanels.tsx",
+      "astryxPrimitives": [
+        "AlertDialog",
+        "Badge",
+        "Banner",
+        "Button",
+        "Divider",
+        "List",
+        "MoreMenu",
+        "ProgressBar",
+        "Text",
+        "Toast"
+      ]
+    },
+    {
+      "name": "WorldMap",
+      "reactSource": "workbench/src/app-shell/WorldMap.tsx",
+      "astryxPrimitives": [
+        "IconButton"
+      ]
+    }
+  ]
+}
