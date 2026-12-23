@@ -6,7 +6,14 @@ background and manages the server's local scene library.
 ## Pipeline Lifecycle
 
 1. **Select and estimate** — [`SceneExplorer.tsx`](../../workbench/src/app-shell/SceneExplorer.tsx)
-   submits the area and access mode via [`explorer-api.ts`](../../workbench/src/app-shell/explorer-api.ts).
+   renders the Explorer model snapshot and dispatches typed `explorer.*`
+   commands through the app-shell `CommandBus`.
+   [`explorer-model.ts`](../../workbench/src/app-shell/explorer-model.ts) owns
+   the library, preparation job, estimate and storage state and calls
+   [`explorer-api.ts`](../../workbench/src/app-shell/explorer-api.ts). The
+   Explorer's Leaflet map is the registered `worldMap` host, created outside
+   React by
+   [`world-map-controller.ts`](../../workbench/src/app-shell/world-map-controller.ts).
    [`SceneExplorer`](../../backend/scene/explorer.py) checks for an existing
    prepared scene or reusable merged GeoJSON before querying remote sources.
 2. **Acquire data** — [`gba_parquet.py`](../../backend/scene/gba_parquet.py)

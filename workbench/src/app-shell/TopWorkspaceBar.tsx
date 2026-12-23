@@ -187,10 +187,19 @@ export function TopWorkspaceBar({
 
       <div className="oat-topbar-center">
         <SegmentedControl
-          label="Analysis mode"
+          label="Workspace sections"
           size="sm"
-          value={shell.activeMode}
+          value={
+            shell.workspaceView === "measure" ? "measure" : shell.activeMode
+          }
           onChange={(mode) => {
+            if (mode === "measure") {
+              void dispatch({
+                name: "workbench.view.select",
+                payload: { view: "measure" },
+              });
+              return;
+            }
             void dispatch({
               name: "workbench.mode.select",
               payload: { mode },
@@ -204,6 +213,7 @@ export function TopWorkspaceBar({
               label={item.label}
             />
           ))}
+          <SegmentedControlItem value="measure" label="Measure" />
         </SegmentedControl>
       </div>
 

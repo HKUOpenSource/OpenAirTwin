@@ -273,6 +273,11 @@ export default defineConfig({
               priority: 25,
             },
             {
+              name: "world-map-runtime",
+              test: /src[\\/](?:runtime[\\/]world-map|app-shell[\\/]world-map-controller)\./,
+              priority: 24,
+            },
+            {
               name: "react-runtime",
               test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
               priority: 20,
@@ -299,7 +304,7 @@ export default defineConfig({
             })),
             {
               name: "scene-explorer",
-              test: /src[\\/]app-shell[\\/](?:SceneExplorer|WorldMap|ExplorerPanels|LibraryPanel|explorer-api)\./,
+              test: /src[\\/]app-shell[\\/](?:SceneExplorer|WorldMap|ExplorerPanels|LibraryPanel)\./,
               priority: 8,
             },
             {

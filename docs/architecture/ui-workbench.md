@@ -17,12 +17,12 @@
    using `@layer reset, astryx-base, astryx-theme, oat-theme, oat-layout, oat-charts;`.
    Static inline styles for colors, spacing, radii, shadows, or arbitrary
    z-index are forbidden outside the closed runtime allowlist.
-4. **Unidirectional data flow**: Feature panels read immutable snapshots via
-   `useSyncExternalStore` (`ShellStore`, `ControlsStore`, `ResultDockModel`,
-   `DeepMimoDatasetStore`) and emit typed `UiCommand` objects over `CommandBus`.
-   Simulation feature TSX modules never call `fetch` directly; the Global Scene
-   Explorer (`SceneExplorer.tsx` → `explorer-api.ts`) is the single documented
-   exception because scene management lives outside simulation feature stores.
+4. **Unidirectional data flow**: Feature panels and the Explorer read immutable
+   snapshots via `useSyncExternalStore` (`ShellStore`, `ControlsStore`,
+   `ResultDockModel`, `DeepMimoDatasetStore`, `ExplorerModel`) and emit typed
+   `UiCommand` objects over `CommandBus`. TSX modules never call `fetch`
+   directly; Explorer transport access lives in `explorer-model.ts`, and its
+   Leaflet map is the registered `worldMap` imperative host.
 5. **Retired legacy aliases**: `.btn`, `.miniBtn`, `.miniSelect`, `.primary`,
    `.danger`, `dom_refs.js`, `param_tooltips.js`, and `captureSnapshot` are
    permanently banned and enforced by `workbench/scripts/verify-build.mjs`.
@@ -34,12 +34,12 @@ The machine-checked component registry is
 
 | Shell Module | Test Anchor | Source | Responsibility |
 | --- | --- | --- | --- |
-| Top Workspace Bar | `[data-testid="top-workspace-bar"]` | `TopWorkspaceBar.tsx` | `Map` launcher, 5-mode `SegmentedControl`, Datasets popover, `Basemap` toggle, fixed-width (`328 px`) FPS/lighting popover, right drawer toggle |
-| Left Inspector | `[data-testid="left-inspector"]` | `LeftInspector.tsx` | Collapsible `356 px` rail, workflow vs. `SharedSolverControls` tabs, sticky run footer |
-| Device Bar | `[data-testid="device-bar"]` | `DeviceBar.tsx` | Compact `Tx` / `Rx` / `Draw ROI` / `Orbit Tx` pills and expandable coordinate precision card |
+| Top Workspace Bar | `[data-testid="top-workspace-bar"]` | `TopWorkspaceBar.tsx` | `Map` launcher, six-item `Workspace sections` `SegmentedControl` (five analysis modes plus `Measure`), Datasets popover, `Basemap` toggle, fixed-width (`328 px`) FPS/lighting popover, right drawer toggle |
+| Left Inspector | `[data-testid="left-inspector"]` | `LeftInspector.tsx` | Collapsible `356 px` rail, workflow vs. `SharedSolverControls` tabs, sticky run footer; renders the Measurement panel while the Measure workspace is active |
+| Device Bar | `[data-testid="device-bar"]` | `DeviceBar.tsx` | Compact `Tx` / `Rx` / `Draw ROI` / `Orbit Tx` pills and expandable coordinate precision card; renders Measurement pick buttons and editable A/B coordinates while the Measure workspace is active |
 | Right Analysis Drawer | `[data-testid="right-analysis-drawer"]` | `RightAnalysisDrawer.tsx` | Collapsible `392 px` drawer with `MetricGrid`, `KeyValueList`, selectable lists, and SVG/Canvas `ChartFrame` hosts |
 | Entry Map Screen | `[data-testid="entry-screen"]` | `EntryMapScreen.tsx` | Place search, tile checklist, Leaflet + MapLibre GL host (`#entryMap`), and Explorer launcher |
-| Global Scene Explorer | `[data-testid="world-map"]` | `SceneExplorer.tsx`, `LibraryPanel.tsx`, `ExplorerPanels.tsx`, `WorldMap.tsx` | Area selection map, transfer estimate review, preparation progress, scene library, undoable deletion, and storage cleanup |
+| Global Scene Explorer | `[data-testid="world-map"]` | `SceneExplorer.tsx`, `explorer-model.ts`, `LibraryPanel.tsx`, `ExplorerPanels.tsx`, `WorldMap.tsx`, `world-map-controller.ts` | Explorer snapshot state, area selection map, transfer estimate review, preparation progress, scene library, undoable deletion, and storage cleanup |
 | App Overlays | `[data-testid="loading-overlay"]`, Astryx dialogs | `AppOverlays.tsx` | Single-line `LoadingOverlay` with cancel trigger, `AlertDialog`, and `Dialog` |
 
 ### Feature Domain Controls & Views
@@ -57,6 +57,11 @@ The machine-checked component registry is
   picker with GLB preview canvas, 6-DoF target motion/orientation/RCS, OFDM
   waveform, CA-CFAR detector, Range–Doppler / range profile plots, and 3D
   projected labels (no data export controls).
+- **Measurement** (`features/measure/MeasurePanel.tsx`,
+  `features/measure/MeasureDeviceBar.tsx`): A workspace tool outside the
+  analysis Feature catalog. It measures surface-to-surface distance or building
+  size in metric/imperial units, keeps editable A/B coordinates, and renders a
+  dedicated viewer overlay.
 
 ## 3. CommandBus & Interaction Contract
 
@@ -77,6 +82,26 @@ by `backend/static/js/app.js`:
 - `workbench.control.group.toggle` — `{groupId, open}` for persisted section
   disclosure state.
 
+### Measurement Workspace
+
+Measurement is a workspace tool, not an analysis Feature. It is the sixth
+`Measure` segment in the top-bar `Workspace sections` radio group, immediately
+to the right of `Radar`. It keeps the current analysis Feature mounted while
+swapping the Left Inspector and Device Bar for measurement controls; selecting
+any analysis mode leaves Measure. The imperative `measure_controller.js` owns
+surface picking and publishes its immutable snapshot into `ShellStore`.
+
+- `workbench.view.select` — `{view: "analysis" | "measure"}` switches the
+  workspace. Entering Measure clears device picking; leaving it clears the
+  measurement overlay while keeping the picked coordinates for the next visit.
+- `measure.mode.set` — `{mode: "distance" | "size"}`.
+- `measure.unit.set` — `{unit: "m" | "in"}`.
+- `measure.point.pick` — `{point: "a" | "b"}` arms or disarms a surface pick.
+- `measure.point.set` — `{point: "a" | "b", axis: "x" | "y" | "z", value}`
+  edits one coordinate in the active display unit.
+- `measure.point.clear` — `{point?: "a" | "b" | "all"}` clears points and their
+  guide geometry.
+
 ### Registered Shell & Control Commands (`app-shell-runtime.tsx`)
 
 All shell-level commands subscribed on the production `CommandBus`:
@@ -93,11 +118,34 @@ All shell-level commands subscribed on the production `CommandBus`:
   `performance.categories.showAll`, `performance.category.toggle`,
   `performance.hongKong.set`, `performance.lightMaterials.toggle`,
   `performance.mode.select`, `performance.tick`
+- **Measurement**: `measure.mode.set`, `measure.point.clear`,
+  `measure.point.pick`, `measure.point.set`, `measure.unit.set`
 - **Workbench & Viewer**: `results.dock.toggle`, `viewer.precision.escape`,
   `workbench.control.action`, `workbench.control.group.toggle`,
   `workbench.control.update`, `workbench.controls.toggle`,
   `workbench.device.coord`, `workbench.mode.select`, `workbench.resize`,
-  `workbench.transient.dismiss`
+  `workbench.transient.dismiss`, `workbench.view.select`
+
+### Explorer Commands
+
+Explorer components dispatch these commands on the same app-shell `CommandBus`.
+`explorer-model.ts` subscribes to the model and state commands;
+`world-map-controller.ts` handles the imperative map view commands.
+
+- **Lifecycle, search & draft**: `explorer.open`, `explorer.close`,
+  `explorer.search.query`, `explorer.search.submit`, `explorer.place.select`,
+  `explorer.selection.update`, `explorer.shape.select`, `explorer.area.locate`,
+  `explorer.review.submit`, `explorer.review.edit`
+- **Preparation & switching**: `explorer.job.start`, `explorer.job.cancel`,
+  `explorer.scene.switch`, `explorer.scene.back`
+- **Library & storage**: `explorer.library.page`, `explorer.library.view`,
+  `explorer.library.refresh`, `explorer.library.choose`,
+  `explorer.library.manage`, `explorer.library.rename`,
+  `explorer.library.restore`, `explorer.storage.refresh`,
+  `explorer.storage.clear`
+- **Map state & host**: `explorer.map.select`, `explorer.map.zoom`,
+  `explorer.map.status`, `explorer.map.worldView`, `explorer.map.zoomIn`,
+  `explorer.map.zoomOut`
 
 ### Accessibility, Focus & Async Guarantees
 
@@ -111,7 +159,8 @@ All shell-level commands subscribed on the production `CommandBus`:
   do not depend on tooltips.
 - **Dialogs & Escape priority**: `AlertDialog` and `Dialog` trap focus, support
   `Escape`, and restore focus to the trigger on close. Escape dismisses dialogs
-  and popovers first, then picking or precision editing, then Tx orbit.
+  and popovers first, then an armed Measurement pick, then device precision
+  editing, then Tx orbit.
 - **Feature switching & staleness**: Switching modes cancels live preview,
   stops Tx orbit, clears picking/transient overlays, and isolates feature
   layers. Async requests tag `scene_generation` and request ID so stale or
@@ -141,6 +190,7 @@ imperative DOM or runtime style updates:
 | --- | --- | --- |
 | Leaflet Entry Map | `shell:entry-map` (`entry_map.js`) | Leaflet manages panes, markers, and tooltips inside `#entryMap`; disposed on teardown |
 | OpenFreeMap vector basemap | `shell:entry-map` (`entry-basemap.ts`) | MapLibre GL Leaflet adapter renders into Leaflet's tile pane; layer removal releases WebGL resources |
+| Explorer world map | `worldMap` host (`workbench/src/runtime/world-map.ts`) | Leaflet scene-picker map with preview geometry; React owns only the stable registered host, while `world-map-controller.ts` creates, updates and disposes the map |
 | Three.js 3D Viewer | `shell:viewer` (`viewer.js`) | WebGL canvas, OrbitControls, pointer capture, and scene graph; disposed via `Viewer.dispose()` |
 | 3D basemap underlay & attribution | `shell:viewer` (`viewer/basemap.js`) | Decorative Three.js ground snapshot and fixed attribution node for generated GeoJSON/GBA scenes; cleaned by `ViewerBasemap.dispose()` |
 | SVG & Canvas scientific charts | Feature result views (`link_result_view.js`, `mobility_result_view.js`, `radar_result_view.js`, `result_formatters.js`) | Live pixel plotting, crosshairs, and hover readouts inside React-owned `ChartFrame` hosts |

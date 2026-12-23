@@ -13,16 +13,30 @@ import {
 } from "lucide-react";
 
 import { useUiCommand } from "../app/use-ui-command.ts";
-import type { ControlsSnapshot } from "../runtime/workbench-store.ts";
+import type {
+  ControlsSnapshot,
+  MeasureSnapshot,
+  WorkspaceView,
+} from "../runtime/workbench-store.ts";
 import { formatFixed1 } from "../ui/number-format.ts";
 import { InlineNumberField, InspectorRow } from "../ui/ParamFields.tsx";
+import { MeasureDeviceBar } from "../features/measure/MeasureDeviceBar.tsx";
 
 export function DeviceBar({
   controls,
+  measure,
+  workspaceView,
 }: {
   readonly controls: ControlsSnapshot;
+  readonly measure: MeasureSnapshot;
+  readonly workspaceView: WorkspaceView;
 }) {
   const dispatch = useUiCommand();
+  if (workspaceView === "measure") {
+    return (
+      <MeasureDeviceBar measure={measure} disabled={controls.tileLoadBusy} />
+    );
+  }
   const { deviceBar, activeMode } = controls;
   if (!deviceBar.visible) return null;
 

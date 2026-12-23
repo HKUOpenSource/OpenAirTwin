@@ -7,6 +7,37 @@ import type { StatusTone } from "../ui/WorkbenchChrome.tsx";
 export type WorkbenchFeatureId =
   "link" | "mobility" | "radiomap" | "deepmimo" | "radar";
 
+export type WorkspaceView = "analysis" | "measure";
+
+export interface MeasureRowItem {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface MeasurePointItem {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+export interface MeasureSnapshot {
+  readonly mode: "distance" | "size";
+  readonly unit: "m" | "in";
+  readonly pickTarget: "a" | "b" | null;
+  readonly hint: string;
+  readonly summary: string;
+  readonly secondary: string;
+  readonly rows: readonly MeasureRowItem[];
+  readonly hasA: boolean;
+  readonly hasB: boolean;
+  readonly ready: boolean;
+  readonly a: MeasurePointItem | null;
+  readonly b: MeasurePointItem | null;
+  readonly aDisplay: MeasurePointItem | null;
+  readonly bDisplay: MeasurePointItem | null;
+}
+
 export interface EntryPlaceItem {
   readonly index: number;
   readonly title: string;
@@ -66,6 +97,8 @@ export interface AppDialogState {
 export interface ShellSnapshot {
   readonly screen: "entry" | "scene";
   readonly activeMode: WorkbenchFeatureId;
+  readonly workspaceView: WorkspaceView;
+  readonly measure: MeasureSnapshot;
   readonly leftRailCollapsed: boolean;
   readonly rightRailCollapsed: boolean;
   readonly tileLoadBusy: boolean;
@@ -338,6 +371,23 @@ export function createInitialShellSnapshot(
   return {
     screen: "scene",
     activeMode,
+    workspaceView: "analysis",
+    measure: {
+      mode: "distance",
+      unit: "m",
+      pickTarget: null,
+      hint: "Pick point A and point B to start measuring.",
+      summary: "--",
+      secondary: "",
+      rows: [],
+      hasA: false,
+      hasB: false,
+      ready: false,
+      a: null,
+      b: null,
+      aDisplay: null,
+      bDisplay: null,
+    },
     leftRailCollapsed: false,
     rightRailCollapsed: false,
     tileLoadBusy: false,

@@ -23,6 +23,8 @@ import {
   type WorkbenchFeatureId,
 } from "../runtime/workbench-store.ts";
 import { AppShell } from "./AppShell.tsx";
+import { createExplorerModel, type ExplorerModel } from "./explorer-model.ts";
+import type { WorldMapController } from "./world-map-controller.ts";
 
 export type AppShellCommandHandler = (
   command: AnyUiCommand,
@@ -33,6 +35,7 @@ export interface AppShellRuntime {
   readonly controls: ControlsStoreController;
   readonly datasets: DeepMimoDatasetApi;
   readonly results: ResultDockApi;
+  readonly explorer: ExplorerModel;
   readonly hosts: ImperativeHostRegistry;
   readonly element: (id: string) => HTMLElement;
   readonly setCommandHandler: (handler: AppShellCommandHandler | null) => void;
@@ -58,6 +61,11 @@ const SHELL_AND_CONTROL_COMMANDS = new Set([
   "entry.sidebar.toggle",
   "entry.tile.toggle",
   "loading.cancel",
+  "measure.mode.set",
+  "measure.point.clear",
+  "measure.point.pick",
+  "measure.point.set",
+  "measure.unit.set",
   "performance.basemap.retry",
   "performance.basemap.toggle",
   "performance.categories.hideHeavy",
@@ -77,6 +85,7 @@ const SHELL_AND_CONTROL_COMMANDS = new Set([
   "workbench.mode.select",
   "workbench.resize",
   "workbench.transient.dismiss",
+  "workbench.view.select",
 ]);
 
 function resolveResultOwner(container: ParentNode): Element {
@@ -107,6 +116,7 @@ export function mountAppShell({
     commandBus,
     resolveContainer: () => resolveResultOwner(container),
   });
+  const explorerModel = createExplorerModel({ commandBus });
   const datasets = createDeepMimoDatasetModel({
     commandBus,
     onToggle: () => datasetToggleHandler?.(),
@@ -128,6 +138,7 @@ export function mountAppShell({
         controlsStore={controlsStore}
         datasetModel={datasets}
         resultModel={results}
+        explorerModel={explorerModel}
         hosts={hosts}
       />
     ),
@@ -136,7 +147,51 @@ export function mountAppShell({
     synchronous: true,
   });
 
+  let worldMapHost: Element | null = null;
+  let worldMapController: WorldMapController | null = null;
+  let worldMapImport: Promise<WorldMapController> | null = null;
+  let runtimeDisposed = false;
+
+  function mapController() {
+    worldMapImport ??= import("./world-map-controller.ts").then(
+      ({ createWorldMapController }) => {
+        const controller = createWorldMapController({
+          store: explorerModel.store,
+          commandBus,
+        });
+        if (runtimeDisposed) controller.dispose();
+        else worldMapController = controller;
+        return controller;
+      },
+      (reason: unknown) => {
+        worldMapImport = null;
+        throw reason;
+      },
+    );
+    return worldMapImport;
+  }
+
+  const unsubscribeWorldMapHost = hosts.subscribe("worldMap", (element) => {
+    worldMapHost = element;
+    if (!element) {
+      worldMapController?.detach();
+      return;
+    }
+    void mapController()
+      .then((controller) => {
+        if (!runtimeDisposed && worldMapHost === element)
+          controller.attach(element);
+      })
+      .catch((reason: unknown) => {
+        console.error("[explorer-map]", reason);
+      });
+  });
+
   root.registerCleanup(() => {
+    runtimeDisposed = true;
+    unsubscribeWorldMapHost();
+    worldMapController?.dispose();
+    explorerModel.dispose();
     commandHandler = null;
     datasetToggleHandler = null;
     for (const unsubscribe of unsubscribes) unsubscribe();
@@ -153,6 +208,7 @@ export function mountAppShell({
     controls: controlsStore,
     datasets,
     results,
+    explorer: explorerModel,
     hosts,
     element(id) {
       const element = container.querySelector<HTMLElement>(`#${id}`);

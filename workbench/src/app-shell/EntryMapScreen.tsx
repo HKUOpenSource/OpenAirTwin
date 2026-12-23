@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ClickableCard } from "@astryxdesign/core/ClickableCard";
@@ -21,22 +21,23 @@ import {
 
 import { useUiCommand } from "../app/use-ui-command.ts";
 import type { ImperativeHostRegistry } from "../runtime/host-registry.ts";
+import { useFeatureSnapshot } from "../runtime/observable-state.ts";
 import type { ShellSnapshot } from "../runtime/workbench-store.ts";
+import type { ExplorerModel } from "./explorer-model.ts";
 
 const SceneExplorer = lazy(() => import("./SceneExplorer.tsx"));
 
 export function EntryMapScreen({
   shell,
   hosts,
+  explorerModel,
 }: {
   readonly shell: ShellSnapshot;
   readonly hosts: ImperativeHostRegistry;
+  readonly explorerModel: ExplorerModel;
 }) {
   const dispatch = useUiCommand();
-  const [explorer, setExplorer] = useState<"initial" | "open" | "closed">(
-    "initial",
-  );
-  const [task, setTask] = useState("");
+  const explorer = useFeatureSnapshot(explorerModel.store);
   const viewportRef = useRef<HTMLDivElement>(null);
   const figureRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -54,6 +55,15 @@ export function EntryMapScreen({
 
   const hidden = shell.screen !== "entry" || !!shell.loading.scenePreview;
   const { entry } = shell;
+
+  useEffect(() => {
+    if (!hidden && explorer.open) {
+      void dispatch({
+        name: "explorer.library.refresh",
+        payload: undefined,
+      });
+    }
+  }, [dispatch, explorer.open, hidden]);
 
   return (
     <section
@@ -130,12 +140,17 @@ export function EntryMapScreen({
                 alt="OpenAirTwin"
               />
               <Button
-                label={task ? "World · " + task : "Explore world"}
+                label={
+                  explorer.task ? "World · " + explorer.task : "Explore world"
+                }
                 size="sm"
                 variant="secondary"
                 icon={<Globe2 size={14} />}
                 onClick={() => {
-                  setExplorer("open");
+                  void dispatch({
+                    name: "explorer.open",
+                    payload: undefined,
+                  });
                 }}
               />
               <IconButton
@@ -237,15 +252,9 @@ export function EntryMapScreen({
         )}
       </aside>
 
-      {explorer !== "initial" ? (
+      {explorer.open && !hidden ? (
         <Suspense fallback={null}>
-          <SceneExplorer
-            open={explorer === "open" && !hidden}
-            close={() => {
-              setExplorer("closed");
-            }}
-            report={setTask}
-          />
+          <SceneExplorer model={explorerModel} hosts={hosts} />
         </Suspense>
       ) : null}
 

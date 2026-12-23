@@ -14,6 +14,7 @@ import type {
 import { AppAlertDialog, LoadingOverlay } from "./AppOverlays.tsx";
 import { DeviceBar } from "./DeviceBar.tsx";
 import { EntryMapScreen } from "./EntryMapScreen.tsx";
+import type { ExplorerModel } from "./explorer-model.ts";
 import { TopWorkspaceBar } from "./TopWorkspaceBar.tsx";
 
 export function AppShell({
@@ -21,12 +22,14 @@ export function AppShell({
   controlsStore,
   datasetModel,
   resultModel,
+  explorerModel,
   hosts,
 }: {
   readonly shellStore: ShellStoreController;
   readonly controlsStore: ControlsStoreController;
   readonly datasetModel: DeepMimoDatasetModel;
   readonly resultModel: ResultDockModel;
+  readonly explorerModel: ExplorerModel;
   readonly hosts: ImperativeHostRegistry;
 }) {
   const dispatch = useUiCommand();
@@ -89,10 +92,16 @@ export function AppShell({
             controls={controls}
             collapsed={shell.leftRailCollapsed}
             hosts={hosts}
+            measure={shell.measure}
+            workspaceView={shell.workspaceView}
           />
 
           <main className="oat-center-stage" aria-label="3D Viewport Overlay">
-            <DeviceBar controls={controls} />
+            <DeviceBar
+              controls={controls}
+              measure={shell.measure}
+              workspaceView={shell.workspaceView}
+            />
           </main>
 
           <RightAnalysisDrawer shell={shell} resultStore={resultModel.store} />
@@ -100,7 +109,11 @@ export function AppShell({
       </div>
 
       {/* Fullscreen Tile-Selection Map Screen */}
-      <EntryMapScreen shell={shell} hosts={hosts} />
+      <EntryMapScreen
+        shell={shell}
+        hosts={hosts}
+        explorerModel={explorerModel}
+      />
 
       {/* Global Modal Loading Overlay & Alert/Confirm Dialog */}
       <LoadingOverlay

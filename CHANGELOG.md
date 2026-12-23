@@ -7,6 +7,11 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Added
 
+- The **Workbench** now includes a **Measure** workspace for distance and
+  building-size measurements. Pick two surface points or edit A/B coordinates,
+  switch between metric and imperial units, and read live results with a
+  dedicated 3D overlay. **Measure** is the sixth workspace mode item, placed
+  after **Radar**.
 - The **Global Scene Explorer** supports place search, area selection,
   download estimates, background preparation and scene switching.
   **On demand** retrieves matching data from Source Cooperative.
@@ -35,6 +40,10 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Changed
 
+- The Global Scene Explorer now uses the app-shell `ExplorerModel` for
+  transport and polling, a registered imperative `worldMap` host for map
+  rendering, and typed `explorer.*` commands between its React panels and
+  model.
 - Hong Kong and GlobalBuildingAtlas scenes have three daylight presets
   and an optional city background. The viewer marks the loaded area and
   keeps background geometry out of picking and radio simulations.
@@ -72,6 +81,9 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 
 ### Documentation
 
+- Documented the Measurement workspace commands and controls, and the
+  `ExplorerModel`/`worldMap` host architecture, in the workbench and
+  architecture references.
 - Reorganized `docs/` by audience into `guides/`, `architecture/`, `reference/`,
   `adr/`, and `maintainers/`, consolidating UI contracts, adding
   [`docs/guides/configuration.md`](docs/guides/configuration.md), redesigning
