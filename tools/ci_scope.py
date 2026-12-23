@@ -34,7 +34,7 @@ def select_checks(paths: list[str], *, full: bool = False) -> dict[str, bool]:
         if (
             Path(path).name in {"package.json", "package-lock.json", "LICENSE", "THIRD_PARTY_NOTICES.md"}
             or path.startswith(("requirements", "backend/static/lib/", "tools/release_dependencies", "tools/audit_release_dependencies"))
-            or path in {"docs/data-licenses.md", "tests/test_release_dependencies.py"}
+            or path in {"docs/guides/data-licenses.md", "tests/test_release_dependencies.py"}
         ):
             checks["audit"] = True
         if (

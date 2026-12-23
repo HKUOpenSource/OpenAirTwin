@@ -93,7 +93,7 @@ def test_release_language_checks_visible_html_and_accessible_labels() -> None:
 
 
 def test_release_document_scope_includes_contract_json_but_not_lockfiles() -> None:
-    assert is_release_document(PROJECT_ROOT / "docs/ui/component-manifest.json")
+    assert is_release_document(PROJECT_ROOT / "docs/architecture/contracts/component-manifest.json")
     assert not is_release_document(PROJECT_ROOT / "workbench/package-lock.json")
     assert PROCESS_TRACE_PATTERNS["numbered development phase metadata"].search('"phase": 8')
 

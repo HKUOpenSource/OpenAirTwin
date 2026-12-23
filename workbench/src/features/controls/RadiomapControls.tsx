@@ -17,7 +17,6 @@ const DENSITY_SEGMENTS = [
   { value: "1", label: "D1" },
   { value: "2", label: "D2" },
   { value: "3", label: "D3" },
-  { value: "4", label: "D4" },
 ] as const;
 
 const COLORMAP_GRADIENTS: Readonly<Record<string, string>> = {
@@ -151,7 +150,7 @@ export function RadiomapControls({
 
         <InspectorRow
           label="Density Level"
-          tooltip="Auto grid resolution (D1 coarse to D4 ultra)."
+          tooltip="Auto grid resolution (D1 coarse to D3 fine)."
         >
           <SegmentedControl
             label="Density Level"

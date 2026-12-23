@@ -6,53 +6,57 @@ import re
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PHASE1_DOM = PROJECT_ROOT / "docs" / "ui" / "dom-compatibility-contract.json"
-UI_DOC_ROOT = PROJECT_ROOT / "docs" / "ui"
+ARCH_DOC_ROOT = PROJECT_ROOT / "docs" / "architecture"
+CONTRACTS_ROOT = ARCH_DOC_ROOT / "contracts"
 JS_ROOT = PROJECT_ROOT / "backend" / "static" / "js"
+WORKBENCH_SRC = PROJECT_ROOT / "workbench" / "src"
 
 
 def load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_dom_contract_has_unique_ids_and_known_owners() -> None:
-    contract = load_json(PHASE1_DOM)
-    elements = contract["elements"]
-    assert elements
-    assert len({element["id"] for element in elements}) == len(elements)
-    assert all(element["owner"] in contract["owners"] for element in elements)
+def _registered_shell_commands() -> list[str]:
+    runtime_source = (WORKBENCH_SRC / "app-shell" / "app-shell-runtime.tsx").read_text(encoding="utf-8")
+    match = re.search(
+        r"const SHELL_AND_CONTROL_COMMANDS = new Set\(\[(.*?)\]\);",
+        runtime_source,
+        re.DOTALL,
+    )
+    assert match is not None, "SHELL_AND_CONTROL_COMMANDS missing from app-shell-runtime.tsx"
+    return re.findall(r'"([^"]+)"', match.group(1))
 
 
-def test_every_initial_user_control_has_a_named_command() -> None:
-    contract = load_json(PHASE1_DOM)
-    interactive_tags = {"button", "details", "input", "select", "summary", "textarea"}
-    controls = [element for element in contract["elements"] if element["tag"] in interactive_tags]
-    assert controls
-    assert all(re.fullmatch(r"[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)+", item["interaction"]["command"])
-               for item in controls)
-    assert all(item["interaction"]["events"] for item in controls)
+def test_registered_shell_commands_follow_naming_and_doc_contract() -> None:
+    commands = _registered_shell_commands()
+    assert commands
+    assert len(set(commands)) == len(commands)
+    assert all(re.fullmatch(r"[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)+", name) for name in commands)
 
-    dynamic = contract["dynamicInteractions"]
-    assert len(dynamic) >= 19
-    assert all(item["owner"] in contract["owners"] for item in dynamic)
-    assert all(item["command"] and item["events"] and item["selector"] for item in dynamic)
+    ui_doc = (ARCH_DOC_ROOT / "ui-workbench.md").read_text(encoding="utf-8")
+    for command in commands:
+        assert f"`{command}`" in ui_doc, f"Undocumented CommandBus command: {command}"
 
 
-def test_component_contract_covers_every_repeated_production_pattern() -> None:
-    source = (UI_DOC_ROOT / "component-contracts.md").read_text(encoding="utf-8")
-    required_components = {
-        "Button", "IconButton", "ButtonGroup", "Field", "NumberField", "TextField",
-        "SelectField", "UnitInput", "Checkbox", "RadioGroup", "RangeInput", "Panel",
-        "PanelHeader", "CollapsibleGroup", "ScrollRegion", "Badge", "StatusBadge",
-        "Progress", "MetricGrid", "Metric", "ListCard", "EmptyState", "Dialog",
-        "Tooltip", "LoadingOverlay", "ChartFrame", "DeviceDock", "ResultDock",
-        "PerformanceDock", "ModeSelector",
-    }
-    assert all(f"`{component}`" in source for component in required_components)
+def test_ui_workbench_doc_matches_production_shell_anchors_and_features() -> None:
+    ui_doc = (ARCH_DOC_ROOT / "ui-workbench.md").read_text(encoding="utf-8")
+    all_tsx = "\n".join(
+        path.read_text(encoding="utf-8") for path in sorted(WORKBENCH_SRC.rglob("*.tsx"))
+    )
+    for anchor in (
+        "top-workspace-bar",
+        "left-inspector",
+        "device-bar",
+        "right-analysis-drawer",
+        "entry-screen",
+        "world-map",
+        "loading-overlay",
+    ):
+        assert anchor in ui_doc
+        assert f'data-testid="{anchor}"' in all_tsx, f"Missing production anchor: {anchor}"
+
     for feature in ("Link", "Mobility", "Radio Map", "DeepMIMO", "Radar"):
-        assert feature in source
-    for state in ("hover", "focus-visible", "disabled", "busy", "invalid", "selected", "empty"):
-        assert state in source
+        assert feature in ui_doc
 
 
 def test_typed_feature_and_ui_contract_surface_is_present() -> None:
@@ -83,7 +87,7 @@ def _matching_js_files(pattern: re.Pattern[str]) -> list[str]:
 
 
 def test_imperative_dom_and_inline_styles_are_closed_allowlists() -> None:
-    exceptions = load_json(UI_DOC_ROOT / "imperative-ui-exceptions.json")
+    exceptions = load_json(CONTRACTS_ROOT / "imperative-ui-exceptions.json")
     imperative_pattern = re.compile(
         r"\b(?:document\.(?:createElement|getElementById|querySelector|querySelectorAll)"
         r"|\.innerHTML\b|insertAdjacentHTML|replaceChildren\b)"
@@ -100,7 +104,7 @@ def test_imperative_dom_and_inline_styles_are_closed_allowlists() -> None:
     assert sorted(runtime_properties) == exceptions["runtimeCustomProperties"]
 
 
-def test_phase1_adrs_are_accepted_and_development_guide_links_contracts() -> None:
+def test_adrs_are_consistent_and_architecture_overview_links_contracts() -> None:
     for name in (
         "0001-react-typescript-vite-workbench.md",
         "0003-adopt-astryx-design-system.md",
@@ -115,11 +119,12 @@ def test_phase1_adrs_are_accepted_and_development_guide_links_contracts() -> Non
     ).read_text(encoding="utf-8")
     assert "Superseded by ADR 0003" in superseded
 
-    development = (PROJECT_ROOT / "docs" / "development.md").read_text(encoding="utf-8")
+    overview = (ARCH_DOC_ROOT / "overview.md").read_text(encoding="utf-8")
     for target in (
-        "ui/component-contracts.md",
-        "ui/interaction-contracts.md",
-        "ui/dom-compatibility-contract.json",
-        "ui/imperative-ui-exceptions.md",
+        "ui-workbench.md",
+        "contracts/component-manifest.json",
+        "contracts/imperative-ui-exceptions.json",
+        "rendering-and-rt-cache.md",
+        "../reference/explorer-api.md",
     ):
-        assert target in development
+        assert target in overview

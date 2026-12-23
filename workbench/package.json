@@ -12,7 +12,6 @@
     "build": "vite build && node scripts/finalize-build.mjs && npm run verify:build",
     "check": "npm run typecheck && npm run lint && npm run lint:css && npm run format:check",
     "dev": "node scripts/dev.mjs",
-    "dev:catalog": "vite",
     "dev:ui": "vite",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -26,7 +25,6 @@
     "verify:build": "node scripts/verify-build.mjs"
   },
   "devDependencies": {
-    "@astryxdesign/cli": "0.7.16",
     "@eslint/js": "10.0.1",
     "@testing-library/dom": "10.4.1",
     "@testing-library/react": "16.3.2",

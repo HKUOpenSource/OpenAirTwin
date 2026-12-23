@@ -47,7 +47,7 @@ All notable changes to OpenAirTwin are recorded here. This project follows
   previous tile selection. Set `OAT_RT_STANDBY_MESH_BYTES=0` to disable
   standby caching on memory-constrained machines.
 - CI tests GBA geometry and cross-tile propagation on CPU, audits npm
-  lockfiles directly and uses the tested tutorial build for Pages.
+  lockfiles directly and uses the tested website build for Pages.
 - Workbench test and lint dependency updates address development advisories.
 - `install.py` verifies `backend/static/workbench/` and builds missing
   bundles from source with npm. It checks Node.js and npm versions and
@@ -59,14 +59,31 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 - The entry map uses scene metadata for coverage, default tiles, place
   search and labels. It uses Hong Kong LoD3 defaults when metadata is absent.
 
+### Fixed
+
+- Aligned the Radio Map density selector in `RadiomapControls.tsx` to `D1–D3`,
+  matching the backend `MAX_RADIOMAP_DENSITY_LEVEL = 3` limit.
+- Removed unused `@astryxdesign/cli` and updated `parse5` in `workbench/` to
+  resolve npm development audit advisories, separated blocking production
+  `npm audit` checks from advisory dev-dependency reports in CI, ignored the
+  unpatched transitive Pillow `ImageMath` advisory (`CVE-2026-137940`) until an
+  upstream fix is released, and increased the scheduled browser soak timeout to
+  avoid software-WebGL runner timeouts.
+
 ### Documentation
 
+- Reorganized `docs/` by audience into `guides/`, `architecture/`, `reference/`,
+  `adr/`, and `maintainers/`, consolidating UI contracts, adding
+  [`docs/guides/configuration.md`](docs/guides/configuration.md), redesigning
+  the light/dark README architecture diagrams, and removing retired pre-Astryx
+  DOM/pixel-freeze baseline artifacts.
+- Updated [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) runtime versions
+  for Sionna RT 2.2.0, Mitsuba 3.9.1, and Dr.Jit 1.5.0, and extended
+  `tools/audit_release_dependencies.py` to enforce notice version parity.
 - The README covers [checkout upgrades](README.md#updating-an-existing-checkout)
-  and [opening a first scene](README.md#open-your-first-area).
-- The [GBA guide](docs/gba-buildings.md) explains tile selection, imports,
-  [download sizes](docs/gba-buildings.md#shenzhen-validation) and scene
-  management. [Scene data terms](docs/data-licenses.md) cover attribution
-  and redistribution.
+  and links to the [Global Scenes Guide](docs/guides/global-scenes.md),
+  [LoD1 Pipeline Reference](docs/reference/lod1-pipeline.md), and
+  [Scene Data and Third-Party Terms](docs/guides/data-licenses.md).
 
 
 ## [1.2.0] - 2026-11-22
@@ -83,7 +100,7 @@ All notable changes to OpenAirTwin are recorded here. This project follows
 - Refined workstation ergonomics and UI density: renamed `Tiles` to `Map`, simplified bottom DeviceBar controls to uniform `Tx` / `Rx` labels, shortened single-line loading overlays, fixed FPS popover width, enabled numeric steppers, and added gradient colorbar swatches across all six Radio Map colormaps.
 - Adopted unidirectional data flow (`Domain State -> WorkbenchStore -> React/Astryx -> CommandBus`) and `ImperativeHostRegistry`, removing legacy CSS chains, `dom_refs.js`, `param_tooltips.js`, and the retired development UI catalog.
 - Replaced CARTO raster tiles on the entry map with custom-styled OpenFreeMap Positron vector tiles (no API key required; Leaflet tile selection and local fallback map retained).
-- Overhauled [`README.md`](README.md), added [`CONTRIBUTING.md`](CONTRIBUTING.md), updated [`docs/openairtwin-architecture.html`](docs/openairtwin-architecture.html), [`docs/development.md`](docs/development.md), and [`docs/ui/component-contracts.md`](docs/ui/component-contracts.md) for the Astryx workbench architecture, and added scoped CI execution (`tools/ci_scope.py`).
+- Overhauled [`README.md`](README.md), added [`CONTRIBUTING.md`](CONTRIBUTING.md), updated `docs/openairtwin-architecture.html`, `docs/development.md`, and `docs/ui/component-contracts.md` for the Astryx workbench architecture, and added scoped CI execution (`tools/ci_scope.py`).
 
 ### Fixed
 

@@ -161,11 +161,11 @@ for (const token of [
 
 // 6. Public documentation files copied/referenced by site
 for (const documentPath of [
-  "docs/openairtwin-architecture.html",
-  "docs/development.md",
-  "docs/data-licenses.md",
+  "docs/architecture/openairtwin-architecture.html",
+  "docs/architecture/overview.md",
+  "docs/guides/data-licenses.md",
   "docs/README.md",
-  "docs/release-checklist.md",
+  "docs/maintainers/release-process.md",
   "CHANGELOG.md",
   "CITATION.cff",
 ]) {

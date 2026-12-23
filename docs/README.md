@@ -1,15 +1,51 @@
 # OpenAirTwin Documentation
 
-This directory contains versioned architecture, design-decision, licensing, and UI contract documentation accompanying the OpenAirTwin runtime and tutorial website.
+Documentation is organized by audience so users, contributors, and maintainers
+can jump straight to the right level of detail.
 
-- [Interactive Architecture Map](https://hkuopensource.github.io/OpenAirTwin/architecture/): explores frontend, REST transport, backend service, job manager, and 3D viewer relationships (source: [`openairtwin-architecture.html`](openairtwin-architecture.html)).
-- [Development Guide](development.md): modular-monolith Feature catalog architecture, extension workflow, CI scope, and test suites.
-- [UI Component & Interaction Contracts](ui/component-contracts.md): component ownership rules, Astryx design-system boundaries, and typed command contracts (alongside [`ui/interaction-contracts.md`](ui/interaction-contracts.md) and [`ui/icon-contracts.md`](ui/icon-contracts.md)).
-- [Architecture Decision Records (ADRs)](adr/0003-adopt-astryx-design-system.md): key technology choices including React + Vite workbench packaging (`0001`) and Astryx adoption (`0003`).
-- [Release Checklist](release-checklist.md): local and CI gates required before tagging a release.
-- [Scene Data and Third-Party Terms](data-licenses.md): Open3Dhk/CSDI spatial data responsibilities, GlobalBuildingAtlas (GBA) licensing, OpenFreeMap basemap attribution, and CC BY 4.0 drone-model licensing.
-- [Global Scene Explorer](gba-buildings.md#global-scene-explorer) — [Prepare a first area](../README.md#open-your-first-area), compare download modes, manage local scenes and [control the 3D basemap](gba-buildings.md#basemap-controls).
-- [GlobalBuildingAtlas Building Data](gba-buildings.md) — Official 5° tiles, [CLI imports](gba-buildings.md#acquisition-workflow), [LoD1 geometry checks](gba-buildings.md#lod1-footprint-refinement-and-quality-checks) and the [Explorer API](development.md#explorer-http-requests).
-- [Contributor Guide](../CONTRIBUTING.md) & [Changelog](../CHANGELOG.md): setup instructions, style conventions, and versioned release notes.
+## User & Operator Guides (`guides/`)
 
-The tutorial website build validates and copies `openairtwin-architecture.html` to `website/dist/architecture/index.html`, publishing it on GitHub Pages at `/OpenAirTwin/architecture/`.
+- [GlobalBuildingAtlas & Global Scenes](guides/global-scenes.md) — Explore areas
+  worldwide in the Global Scene Explorer, manage local scenes and cache, and
+  automate GBA/GeoJSON CLI imports.
+- [Configuration & Troubleshooting](guides/configuration.md) — Common `OAT_*`
+  environment variables, security guidance, CUDA `sm_70` / CPU fallback, and
+  environment diagnostics.
+- [Scene Data and Third-Party Terms](guides/data-licenses.md) — Authoritative
+  attribution and licensing for Open3Dhk/CSDI, GlobalBuildingAtlas (CC BY-NC 4.0
+  / ODbL 1.0), OpenFreeMap, Terrain Tiles, and CC BY 4.0 drone models.
+
+## Architecture & Developer Guides (`architecture/`, `adr/`)
+
+- [Architecture & Development Guide](architecture/overview.md) — Modular-monolith
+  data flow, extension points, adding a new Feature, CI scope, and test suites.
+- [Interactive Architecture Map](https://hkuopensource.github.io/OpenAirTwin/architecture/) —
+  Interactive module dependency graph across frontend, REST, backend services,
+  Sionna RT, and Three.js Viewer.
+- [Workbench UI & Interaction Contract](architecture/ui-workbench.md) — Astryx
+  component rules, `CommandBus` commands, icon conventions, and imperative host
+  boundaries (backed by [`component-manifest.json`](architecture/contracts/component-manifest.json)
+  and [`imperative-ui-exceptions.json`](architecture/contracts/imperative-ui-exceptions.json)).
+- [Rendering Pipeline & Sionna RT Cache](architecture/rendering-and-rt-cache.md) —
+  Open3Dhk render bundles, Web Worker spatial LoD culling, Hong Kong daylight
+  presets and backdrop, and Sionna RT standby cache reuse.
+- Architecture Decision Records:
+  [ADR 0001 (React, TypeScript & Vite)](adr/0001-react-typescript-vite-workbench.md),
+  [ADR 0002 (Superseded internal UI)](adr/0002-internal-ui-components-without-styled-framework.md),
+  [ADR 0003 (Astryx & Unidirectional State)](adr/0003-adopt-astryx-design-system.md).
+
+## Technical References (`reference/`)
+
+- [Global Scene Explorer HTTP API](reference/explorer-api.md) — `/api/explorer/*`
+  endpoints, conflict semantics, and pipeline lifecycle.
+- [LoD1 Pipeline, GeoParquet & Geometry Specification](reference/lod1-pipeline.md) —
+  5° tile grid, Source Cooperative GeoParquet protocol, Shenzhen transfer
+  benchmark, LoD1 footprint refinement tolerances, and GeoJSON conversion rules.
+
+## Maintainers & Project Records (`maintainers/`, root)
+
+- [Release Process & Checklist](maintainers/release-process.md) — Version
+  metadata sync, CI gates, local cold-start verification, publication, and
+  rollback.
+- [Contributor Guide](../CONTRIBUTING.md), [Changelog](../CHANGELOG.md), and
+  [Third-Party Notices](../THIRD_PARTY_NOTICES.md).

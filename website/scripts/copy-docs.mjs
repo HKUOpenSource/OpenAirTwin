@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const websiteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const architectureSource = path.resolve(websiteRoot, "../docs/openairtwin-architecture.html");
+const architectureSource = path.resolve(websiteRoot, "../docs/architecture/openairtwin-architecture.html");
 const architectureDirectory = path.join(websiteRoot, "dist/architecture");
 const architectureTarget = path.join(architectureDirectory, "index.html");
 

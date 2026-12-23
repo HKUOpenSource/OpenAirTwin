@@ -33,8 +33,8 @@ REQUIRED_RELEASE_FILES = (
     "CITATION.cff",
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md",
-    "docs/data-licenses.md",
-    "docs/release-checklist.md",
+    "docs/guides/data-licenses.md",
+    "docs/maintainers/release-process.md",
 )
 WORKBENCH_TARGET_ROOT = "backend/static/workbench"
 

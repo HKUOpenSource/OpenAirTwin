@@ -13,7 +13,7 @@ its continent directory, so no third-party manifest or tile explorer is needed.
 Dataset files are large; they are downloaded into a local, git-ignored cache on
 demand and are never committed to the repository.
 
-License summary (see ``docs/data-licenses.md``):
+License summary (see ``docs/guides/data-licenses.md``):
 
 * GBA.LoD1 / GBA.Polygon / GBA.Height: CC BY-NC 4.0 (non-commercial).
 * GBA.ODbLPolygon: ODbL 1.0. Combining the parts may create additional
